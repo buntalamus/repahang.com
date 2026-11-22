@@ -2,6 +2,7 @@ import { currentUser, json } from './auth';
 import type { Env } from './types';
 import { APPLICATION_CATEGORY_SQL, countApplicationRows } from './application-category';
 import { ACTIVE_SESSION_SQL, loadSessionYears, windowYears, type SessionYears } from './application-year';
+import { identifiedMatchKeySql } from './recorded-match-key';
 
 /** Each form counted in its own active session: annual registration vs Kelas III / I FAM. */
 async function applicationCounts(env: Env, years: SessionYears) {
@@ -92,8 +93,12 @@ export async function adminDashboardStats(request: Request, env: Env): Promise<R
     applicationCounts(env, years),
     env.DB.prepare("SELECT COUNT(*) AS total FROM laporan_penilaian WHERE status='Dihantar'")
       .first<{ total: number }>(),
-    env.DB.prepare('SELECT COUNT(*) AS total FROM perlawanan WHERE origin_record_id IS NULL AND substr(tarikh,1,7)=?')
-      .bind(month).first<{ total: number }>(),
+    env.DB.prepare(`WITH records AS (
+      SELECT ${identifiedMatchKeySql('p', 'lp')} AS match_key
+      FROM perlawanan p LEFT JOIN lantikan_pengadil lp ON lp.id=p.lantikan_id
+      WHERE p.origin_record_id IS NULL AND substr(p.tarikh,1,7)=?
+    ) SELECT COUNT(DISTINCT match_key) AS total,COUNT(*)-COUNT(match_key) AS legacy FROM records`)
+      .bind(month).first<{ total: number; legacy: number }>(),
   ]);
   return json({
     error: false,
@@ -105,6 +110,7 @@ export async function adminDashboardStats(request: Request, env: Env): Promise<R
       applications_by_type: applications,
       pending_reports: Number(reports?.total ?? 0),
       matches_this_month: Number(matches?.total ?? 0),
+      unlinked_match_records_this_month: Number(matches?.legacy ?? 0),
     },
   });
 }

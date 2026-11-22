@@ -353,6 +353,7 @@ class _UtamaScreenState extends State<UtamaScreen> {
     if (stats == null) return const [];
     final minimum = _int(home.dashboard?['minimum_matches']);
     final verified = _int(t['verified']);
+    final unlinkedMatches = _int(home.adminStats?['unlinked_match_records_this_month']);
     return [
       SectionTitle(user.isAdmin ? 'Ringkasan' : 'Ringkasan $year'),
       Row(children: [
@@ -361,6 +362,12 @@ class _UtamaScreenState extends State<UtamaScreen> {
           Expanded(child: MiniStat(label: label, value: value ?? 0, color: color)),
         ],
       ]),
+      if (unlinkedMatches > 0)
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text('$unlinkedMatches rekod perlawanan tanpa pautan bulan ini',
+              style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+        ),
       if (_view == 'pengadil' && minimum > 0) ...[
         const SizedBox(height: 12),
         AppCard(

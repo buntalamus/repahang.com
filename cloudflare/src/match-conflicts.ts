@@ -14,6 +14,7 @@ import type { Env } from './types';
 export interface MatchRecord {
   id: number; user_id: number; tarikh: string; masa: string | null; tempat: string | null;
   home_team: string | null; away_team: string | null; match_group_id: string | null;
+  jadual_id?: number | null;
 }
 
 export interface MatchConflict {
@@ -27,9 +28,8 @@ type Other = MatchRecord & { lantikan_id: number | null; jadual_id: number | nul
   status_pp: string | null; nama_penuh: string };
 
 /** The key the verification list groups a record under. */
-export const recordKey = (row: { id: number; match_group_id: string | null }): string =>
-  row.match_group_id ? `g:${row.match_group_id}` : `s:${row.id}`;
-const otherKey = (row: Other): string => row.match_group_id ? `g:${row.match_group_id}`
+export const recordKey = (row: Pick<MatchRecord, 'id' | 'match_group_id' | 'jadual_id'>): string =>
+  row.match_group_id ? `g:${row.match_group_id}`
   : row.jadual_id ? `j:${row.jadual_id}` : `s:${row.id}`;
 const day = (value: string) => value.slice(0, 10);
 const time = (value: string | null) => (value ?? '').trim().slice(0, 5);
@@ -62,9 +62,10 @@ export async function findMatchConflicts(env: Env, records: MatchRecord[]): Prom
   // `shared` keeps only the other match's rows for officials it shares with the candidate.
   const hits = new Map<string, Map<string, { duplicate: boolean; shared: Other[] }>>();
   for (const other of others.results) {
+    const otherKey = recordKey(other);
     for (const [key, rows] of candidates) {
       const first = rows[0];
-      if (otherKey(other) === key || rows.some((item) => item.id === other.id)) continue;
+      if (otherKey === key || rows.some((item) => item.id === other.id)) continue;
       if (day(first.tarikh) !== day(other.tarikh)) continue;
       // Legacy records without team names cannot be compared as the same match.
       const teams = teamPair(first.home_team, first.away_team);
@@ -73,9 +74,9 @@ export async function findMatchConflicts(env: Env, records: MatchRecord[]): Prom
       const clash = !!official && time(official.masa) !== '' && time(official.masa) === time(other.masa);
       if (!duplicate && !clash) continue;
       const byOther = hits.get(key) ?? new Map<string, { duplicate: boolean; shared: Other[] }>();
-      const hit = byOther.get(otherKey(other)) ?? { duplicate, shared: [] };
+      const hit = byOther.get(otherKey) ?? { duplicate, shared: [] };
       if (official) hit.shared.push(other);
-      byOther.set(otherKey(other), hit);
+      byOther.set(otherKey, hit);
       hits.set(key, byOther);
     }
   }
@@ -90,7 +91,10 @@ export async function findMatchConflicts(env: Env, records: MatchRecord[]): Prom
       OR lp.jadual_id IN (SELECT value FROM json_each(?)) OR c.id IN (SELECT value FROM json_each(?))`)
     .bind(JSON.stringify(groups), JSON.stringify(fixtures), JSON.stringify(singles)).all<Other>();
   const crewOf = new Map<string, Other[]>();
-  for (const row of crews.results) crewOf.set(otherKey(row), [...(crewOf.get(otherKey(row)) ?? []), row]);
+  for (const row of crews.results) {
+    const key = recordKey(row);
+    crewOf.set(key, [...(crewOf.get(key) ?? []), row]);
+  }
   for (const [key, byOther] of hits) {
     const conflicts: MatchConflict[] = [];
     for (const [other, { duplicate, shared }] of byOther) {

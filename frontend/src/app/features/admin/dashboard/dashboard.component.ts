@@ -20,7 +20,7 @@ export class AdminDashboardComponent implements OnInit {
   profile: any = {};
   tasks: any = {};
   announcements: any[] = [];
-  stats = { users: 0, matches: 0, verifyRate: 0 };
+  stats = { users: 0, matches: 0, unlinkedMatchRecords: 0, verifyRate: 0 };
   applicationYear = new Date().getFullYear();
   // Annual registration is counted for the coming session (application_year);
   // Kelas III / Kelas I FAM for the current year. The server sends each card's year.
@@ -84,6 +84,7 @@ export class AdminDashboardComponent implements OnInit {
         if (!apiStats.error && apiStats.stats) {
             this.stats.users = apiStats.stats.total_pengadil || 0;
             this.stats.matches = apiStats.stats.matches_this_month || 0;
+            this.stats.unlinkedMatchRecords = apiStats.stats.unlinked_match_records_this_month || 0;
             this.stats.verifyRate = apiStats.stats.pending_reports || 0;
             this.applicationYear = apiStats.stats.year || this.applicationYear;
             const byType = apiStats.stats.applications_by_type || {};

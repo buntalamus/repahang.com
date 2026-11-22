@@ -4,18 +4,20 @@ import type { MatchDecision, MatchSummary } from './match-notify';
 import { boundedJson } from './request';
 import type { Env } from './types';
 import { findMatchConflicts, type MatchRecord } from './match-conflicts';
+import { identifiedMatchKeySql } from './recorded-match-key';
 
-type MatchRow = Record<string, unknown> & { id: number; match_group_id: string | null; pengadil_id: number };
+type MatchRow = Record<string, unknown> & {
+  id: number; match_group_id: string | null; jadual_id: number | null; pengadil_id: number;
+  group_key: string; group_status: string | null; status_pp: string | null;
+};
+
+const FIXTURE_GROUP_PREFIX = 'jadual:';
 
 function idOf(value: unknown): number | null {
   if (typeof value !== 'number' && typeof value !== 'string') return null;
   if (!/^[1-9]\d*$/.test(String(value))) return null;
   const number = Number(value);
   return Number.isSafeInteger(number) ? number : null;
-}
-
-function matchKey(row: MatchRow): string {
-  return row.match_group_id ? `g:${row.match_group_id}` : `s:${row.id}`;
 }
 
 async function listMatches(request: Request, env: Env): Promise<Response> {
@@ -26,8 +28,8 @@ async function listMatches(request: Request, env: Env): Promise<Response> {
   const perPage = Math.max(1, Math.min(100, Math.trunc(Number(query.get('per_page')) || 25)));
   const where: string[] = ['p.origin_record_id IS NULL'];
   const params: (string | number)[] = [];
-  const key = (alias: string) => `CASE WHEN ${alias}.match_group_id IS NOT NULL
-    THEN 'g:' || ${alias}.match_group_id ELSE 's:' || ${alias}.id END`;
+  const key = (match: string, appointment: string) =>
+    `COALESCE(${identifiedMatchKeySql(match, appointment)},'s:' || ${match}.id)`;
   if (districtId) { where.push('p.daerah_perlawanan_id=?'); params.push(districtId); }
   const year = query.get('year') ?? '';
   if (year && !/^(19|20|21)\d{2}$/.test(year)) return json({error:true,message:'Tahun tidak sah.'},422);
@@ -50,7 +52,8 @@ async function listMatches(request: Request, env: Env): Promise<Response> {
   if (search.length>200) return json({error:true,message:'Carian maksimum 200 aksara.'},422);
   if (search) {
     // Match the entire group, then return every crew member in that match.
-    where.push(`${key('p')} IN (SELECT ${key('sx')} FROM perlawanan sx
+    where.push(`${key('p','lp')} IN (SELECT ${key('sx','slp')} FROM perlawanan sx
+      LEFT JOIN lantikan_pengadil slp ON slp.id=sx.lantikan_id
       LEFT JOIN users su ON su.id=sx.user_id LEFT JOIN users sb ON sb.id=sx.submitted_by
       LEFT JOIN districts sd ON sd.id=sx.daerah_perlawanan_id
       WHERE (
@@ -61,31 +64,41 @@ async function listMatches(request: Request, env: Env): Promise<Response> {
         OR instr(lower(COALESCE(sd.nama,'')),lower(?))>0))`);
     params.push(...Array<string>(9).fill(search));
   }
-  const basePredicate = where.length ? `WHERE ${where.join(' AND ')}` : '';
-  const baseParams = [...params];
+  const predicate = where.join(' AND ');
+  const records = 'FROM perlawanan p LEFT JOIN lantikan_pengadil lp ON lp.id=p.lantikan_id';
   const waiting = "(p.status_pp IS NULL OR p.status_pp='' OR p.status_pp='Belum Disahkan')";
   // Doubtful (Meragukan): waiting records that duplicate or clash with another
   // record, within the current filters, as the PP Daerah sees them.
   const waitingRows = await env.DB.prepare(`SELECT p.id,p.user_id,p.tarikh,p.masa,p.tempat,p.home_team,
-      p.away_team,p.match_group_id FROM perlawanan p
-    ${basePredicate ? `${basePredicate} AND` : 'WHERE'} ${waiting}`).bind(...baseParams).all<MatchRecord>();
+      p.away_team,p.match_group_id,lp.jadual_id ${records}
+    WHERE ${predicate} AND ${waiting}`).bind(...params).all<MatchRecord>();
   const conflicts = await findMatchConflicts(env, waitingRows.results);
-  if (status === 'doubtful') {
-    where.push(waiting, `${key('p')} IN (SELECT value FROM json_each(?))`);
-    params.push(JSON.stringify([...conflicts.keys()]));
-  }
-  if (status === 'pending') where.push(waiting);
-  else if (status === 'verified') where.push("p.status_pp='Disahkan'");
-  else if (status === 'rejected') where.push("p.status_pp='Tidak Disahkan'");
-  const predicate = where.length ? `WHERE ${where.join(' AND ')}` : '';
-  const total = await env.DB.prepare(`SELECT COUNT(DISTINCT ${key('p')}) AS n FROM perlawanan p ${predicate}`)
-    .bind(...params).first<{n:number}>();
-  const totalItems = total?.n ?? 0;
+  // Earlier individual overrides can leave a fixture with several statuses.
+  // Pending review takes priority, and a group is verified only if all its records are.
+  const grouped = `WITH grouped_matches AS (
+    SELECT ${key('p','lp')} AS group_key,MAX(p.tarikh) AS day,MIN(p.id) AS first_id,
+      CASE WHEN MAX(${waiting})=1 THEN 'Belum Disahkan'
+        WHEN MAX(p.status_pp='Tidak Disahkan')=1 THEN 'Tidak Disahkan'
+        ELSE MIN(p.status_pp) END AS group_status
+    ${records} WHERE ${predicate} GROUP BY group_key
+  )`;
+  const stats = await env.DB.prepare(`${grouped}
+    SELECT COUNT(*) AS total,COUNT(CASE WHEN group_status='Belum Disahkan' THEN 1 END) AS pending,
+      COUNT(CASE WHEN group_status='Disahkan' THEN 1 END) AS verified,
+      COUNT(CASE WHEN group_status='Tidak Disahkan' THEN 1 END) AS rejected FROM grouped_matches`)
+    .bind(...params).first<{ total: number; pending: number; verified: number; rejected: number }>();
+  const statistics = { ...stats, doubtful: conflicts.size };
+  const statuses = { pending: 'Belum Disahkan', verified: 'Disahkan', rejected: 'Tidak Disahkan' };
+  const filteredStatus = status === 'pending' || status === 'verified' || status === 'rejected' ? status : null;
+  const groupFilter = status === 'doubtful' ? 'WHERE group_key IN (SELECT value FROM json_each(?))'
+    : filteredStatus ? 'WHERE group_status=?' : '';
+  const groupParams = status === 'doubtful' ? [JSON.stringify([...conflicts.keys()])]
+    : filteredStatus ? [statuses[filteredStatus]] : [];
+  const totalItems = status === 'doubtful' ? conflicts.size : stats?.[filteredStatus ?? 'total'] ?? 0;
   const currentPage = Math.min(page, Math.max(1,Math.ceil(totalItems/perPage)));
-  const rows = await env.DB.prepare(`WITH selected_groups AS (
-      SELECT ${key('p')} AS group_key,MAX(p.tarikh) AS day,MIN(p.id) AS first_id FROM perlawanan p
-      ${predicate} GROUP BY group_key ORDER BY day DESC,first_id DESC LIMIT ? OFFSET ?
-    ) SELECT p.id,p.match_group_id,p.tarikh,p.masa,p.jenis,p.nama_kejohanan,
+  const rows = await env.DB.prepare(`${grouped}, selected_groups AS (
+      SELECT * FROM grouped_matches ${groupFilter} ORDER BY day DESC,first_id DESC LIMIT ? OFFSET ?
+    ) SELECT sg.group_key,sg.group_status,p.id,p.match_group_id,lp.jadual_id,p.tarikh,p.masa,p.jenis,p.nama_kejohanan,
     p.tempat,p.jawatan,p.home_team,p.away_team,p.status_pp,p.catatan_pp,p.verified_at,p.created_at,
     p.lantikan_id,p.submitted_by,p.daerah_perlawanan_id,
     p.skor_ht_home,p.skor_ht_away,p.skor_ft_home,p.skor_ft_away,
@@ -93,22 +106,27 @@ async function listMatches(request: Request, env: Env): Promise<Response> {
     d.nama AS daerah_perlawanan_nama,
     u.id AS pengadil_id,u.nama_penuh AS pengadil_nama,u.no_ic AS pengadil_ic,u.jenis_pengadil,
     sub.nama_penuh AS submitter_name,ver.nama_penuh AS verified_by_name
-    FROM perlawanan p JOIN selected_groups sg ON sg.group_key=${key('p')}
+    ${records} JOIN selected_groups sg ON sg.group_key=${key('p','lp')}
     LEFT JOIN users u ON u.id=p.user_id
     LEFT JOIN users sub ON sub.id=p.submitted_by
     LEFT JOIN users ver ON ver.id=p.verified_by
     LEFT JOIN districts d ON d.id=p.daerah_perlawanan_id
-    ORDER BY sg.day DESC,sg.first_id DESC,p.id`)
-    .bind(...params,perPage,(currentPage-1)*perPage).all<MatchRow>();
+    WHERE p.origin_record_id IS NULL
+    ORDER BY sg.day DESC,sg.first_id DESC,((CASE WHEN ${waiting} THEN 'Belum Disahkan'
+      ELSE p.status_pp END) IS sg.group_status) DESC,p.id`)
+    .bind(...params,...groupParams,perPage,(currentPage-1)*perPage).all<MatchRow>();
   const groups = new Map<string, Record<string, unknown>>();
   for (const row of rows.results) {
-    const key = matchKey(row);
+    const key = row.group_key;
     let group = groups.get(key);
     if (!group) {
+      // Both existing clients send match_group_id for groups. A fixture's
+      // token resolves through the schedule link without changing history rows.
+      const groupId = row.match_group_id || (row.jadual_id === null ? null : FIXTURE_GROUP_PREFIX + row.jadual_id);
       group = {
-        match_group_id: row.match_group_id,id: row.id,tarikh: row.tarikh,masa: row.masa,
+        match_group_id: groupId,id: row.id,tarikh: row.tarikh,masa: row.masa,
         jenis: row.jenis,nama_kejohanan: row.nama_kejohanan,tempat: row.tempat,
-        home_team: row.home_team,away_team: row.away_team,status_pp: row.status_pp,
+        home_team: row.home_team,away_team: row.away_team,status_pp: row.group_status,
         catatan_pp: row.catatan_pp,verified_at: row.verified_at,
         verified_by_name: row.verified_by_name,created_at: row.created_at,
         lantikan_id: row.lantikan_id,submitted_by: row.submitted_by,
@@ -118,7 +136,7 @@ async function listMatches(request: Request, env: Env): Promise<Response> {
         skor_ft_home: row.skor_ft_home,skor_ft_away: row.skor_ft_away,
         skor_et_home: row.skor_et_home,skor_et_away: row.skor_et_away,
         skor_ps_home: row.skor_ps_home,skor_ps_away: row.skor_ps_away,
-        cuaca: row.cuaca,is_grouped: row.match_group_id !== null,officials: [],
+        cuaca: row.cuaca,is_grouped: groupId !== null,officials: [],
         pertindihan: conflicts.get(key) ?? [],
       };
       groups.set(key, group);
@@ -126,22 +144,16 @@ async function listMatches(request: Request, env: Env): Promise<Response> {
     (group.officials as Record<string, unknown>[]).push({
       id: row.id,user_id: row.pengadil_id,nama: row.pengadil_nama,
       no_ic: row.pengadil_ic,jenis_pengadil: row.jenis_pengadil,jawatan: row.jawatan,
+      status_pp: row.status_pp,
     });
   }
-  const [stats, districts, options] = await Promise.all([
-    env.DB.prepare(`SELECT
-      COUNT(DISTINCT ${key('p')}) AS total,
-      COUNT(DISTINCT CASE WHEN p.status_pp IS NULL OR p.status_pp='' OR p.status_pp='Belum Disahkan'
-        THEN ${key('p')} END) AS pending,
-      COUNT(DISTINCT CASE WHEN p.status_pp='Disahkan' THEN ${key('p')} END) AS verified,
-      COUNT(DISTINCT CASE WHEN p.status_pp='Tidak Disahkan' THEN ${key('p')} END) AS rejected
-      FROM perlawanan p ${basePredicate}`).bind(...baseParams).first<Record<string, unknown>>(),
+  const [districts, options] = await Promise.all([
     env.DB.prepare('SELECT id,nama FROM districts ORDER BY nama').all(),
     env.DB.prepare(`SELECT DISTINCT substr(tarikh,1,4) AS year,jenis,nama_kejohanan
       FROM perlawanan WHERE origin_record_id IS NULL ORDER BY year DESC`).all<{year:string;jenis:string;nama_kejohanan:string}>(),
   ]);
   return json({ error: false,
-    matches: [...groups.values()], statistics: { ...stats, doubtful: conflicts.size }, districts: districts.results,
+    matches: [...groups.values()], statistics, districts: districts.results,
     filters: {
       years:[...new Set(options.results.map(r=>r.year).filter(v=>/^\d{4}$/.test(v)))],
       kinds:[...new Set(options.results.map(r=>r.jenis).filter(Boolean))].sort(),
@@ -155,6 +167,12 @@ function target(input: Record<string, unknown>): { where: string; value: string 
   if (input.match_group_id != null && input.match_group_id !== '') {
     if (typeof input.match_group_id !== 'string' || input.match_group_id.length > 100) {
       return json({ error: true, message: 'ID perlawanan tidak sah.' }, 422);
+    }
+    if (input.match_group_id.startsWith(FIXTURE_GROUP_PREFIX)) {
+      const jadualId = idOf(input.match_group_id.slice(FIXTURE_GROUP_PREFIX.length));
+      if (!jadualId) return json({ error: true, message: 'ID jadual perlawanan tidak sah.' }, 422);
+      return { where: `lantikan_id IN (SELECT id FROM lantikan_pengadil WHERE jadual_id=?)
+        AND NULLIF(match_group_id,'') IS NULL AND origin_record_id IS NULL`, value: jadualId };
     }
     return { where: 'match_group_id=?', value: input.match_group_id };
   }
@@ -185,7 +203,7 @@ async function changeMatch(request: Request, env: Env, adminId: number, adminNam
     return json({ error: true, message: 'Justifikasi wajib diisi untuk override admin.' }, 422);
   }
   const rows = await env.DB.prepare(`SELECT p.id,p.home_team,p.away_team,p.tarikh,p.tempat,p.jenis,p.user_id,p.origin_record_id
-    FROM perlawanan p WHERE p.${matchTarget.where}`).bind(matchTarget.value).all<{
+    FROM perlawanan p WHERE ${matchTarget.where} ORDER BY p.id`).bind(matchTarget.value).all<{
       id: number; home_team: string | null; away_team: string | null; tarikh: string; tempat: string | null;
       jenis: string | null; user_id: number | null; origin_record_id: number | null;
     }>();

@@ -193,12 +193,15 @@ class _AdminStatistikScreenState extends State<AdminStatistikScreen> {
     final m = _map(d['matches']);
     return [
       const SectionTitle('Perlawanan'),
-      _boxes([('Perlawanan', m['uniqueMatches']), ('Rekod', m['total']), ('Rekod pengadil', m['pengadilTotal']),
-          ('Pengadil aktif', m['pengadilUniqueCount'])]),
-      const SectionTitle('Top 10 pengadil paling aktif'),
-      _bars({for (final r in _rows(m['topPengadil'])) text(r['name']): _int(r['count'])}),
-      const SectionTitle('Mengikut daerah'),
-      _table(['Daerah', 'Perlawanan', 'Disahkan'], [
+      _boxes([('Perlawanan dikenal pasti', m['uniqueMatches']), ('Rekod pegawai', m['total'])]),
+      _boxes([('Rekod tanpa pautan', m['legacyRecords']), ('KUP direkodkan', m['kupUniqueCount'] ?? m['pengadilUniqueCount'])]),
+      if (_int(m['legacyRecords']) > 0)
+        const Text('Rekod tanpa pautan masih diambil kira dalam statistik setiap pegawai.',
+            style: TextStyle(fontSize: 12, color: AppColors.muted)),
+      const SectionTitle('Top 10 KUP paling aktif'),
+      _bars({for (final r in _rows(m['topKup'] ?? m['topPengadil'])) text(r['name']): _int(r['count'])}),
+      const SectionTitle('Rekod pegawai mengikut daerah'),
+      _table(['Daerah', 'Rekod', 'Disahkan'], [
         for (final r in _rows(d['perlawananDaerah'])) [text(r['daerah']), '${_int(r['total'])}', '${_int(r['disahkan'])}'],
       ]),
     ];

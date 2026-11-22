@@ -376,31 +376,34 @@ declare const Chart: any;
               <div class="space-y-6">
                 <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
                   <div class="rounded-lg bg-slate-50 border border-slate-200 p-3">
-                    <p class="text-xs text-slate-500 font-medium">Jumlah Perlawanan</p>
+                    <p class="text-xs text-slate-500 font-medium">Perlawanan Dikenal Pasti</p>
                     <p class="text-lg font-bold text-slate-800">{{ s.matches?.uniqueMatches || 0 }}</p>
                   </div>
                   <div class="rounded-lg bg-blue-50 border border-blue-200 p-3">
-                    <p class="text-xs text-blue-600 font-medium">Jumlah Rekod</p>
+                    <p class="text-xs text-blue-600 font-medium">Rekod Pegawai</p>
                     <p class="text-lg font-bold text-blue-700">{{ s.matches?.total || 0 }}</p>
                   </div>
                   <div class="rounded-lg bg-green-50 border border-green-200 p-3">
-                    <p class="text-xs text-green-600 font-medium">Rekod Pengadil</p>
-                    <p class="text-lg font-bold text-green-700">{{ s.matches?.pengadilTotal || 0 }}</p>
+                    <p class="text-xs text-green-600 font-medium">Rekod Tanpa Pautan</p>
+                    <p class="text-lg font-bold text-green-700">{{ s.matches?.legacyRecords || 0 }}</p>
                   </div>
                   <div class="rounded-lg bg-amber-50 border border-amber-200 p-3">
-                    <p class="text-xs text-amber-600 font-medium">Pengadil Aktif</p>
-                    <p class="text-lg font-bold text-amber-700">{{ s.matches?.pengadilUniqueCount || 0 }}</p>
+                    <p class="text-xs text-amber-600 font-medium">KUP Direkodkan</p>
+                    <p class="text-lg font-bold text-amber-700">{{ s.matches?.kupUniqueCount ?? s.matches?.pengadilUniqueCount ?? 0 }}</p>
                   </div>
                 </div>
+                @if (s.matches?.legacyRecords) {
+                  <p class="text-sm text-slate-600">Rekod tanpa pautan masih diambil kira dalam statistik setiap pegawai.</p>
+                }
 
                 <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
                   <div>
                     <h4 class="text-sm font-semibold text-slate-700 mb-3">
                       <span class="material-icons text-sm text-amber-500 align-middle mr-1">emoji_events</span>
-                      Top 10 Pengadil Paling Aktif
+                      Top 10 KUP Paling Aktif
                     </h4>
                     <div class="space-y-1.5">
-                      @for (ref of s.matches?.topPengadil || []; track ref.name; let i = $index) {
+                      @for (ref of s.matches?.topKup ?? s.matches?.topPengadil ?? []; track ref.id ?? ref.name; let i = $index) {
                         <div class="flex items-center gap-3 rounded-lg px-3 py-2 hover:bg-slate-50 transition"
                           [class]="i < 3 ? 'bg-amber-50/60' : ''">
                           <span class="w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0"
@@ -409,23 +412,23 @@ declare const Chart: any;
                           </span>
                           <span class="text-sm text-slate-800 font-medium truncate flex-1">{{ ref.name }}</span>
                           <span class="text-sm font-bold text-slate-900 tabular-nums">{{ ref.count }}</span>
-                          <span class="text-[10px] text-slate-400">perlawanan</span>
+                          <span class="text-[10px] text-slate-500">perlawanan direkod</span>
                         </div>
                       }
-                      @if (!s.matches?.topPengadil?.length) {
+                      @if (!(s.matches?.topKup ?? s.matches?.topPengadil)?.length) {
                         <p class="text-sm text-slate-400 italic py-4 text-center">Tiada data perlawanan</p>
                       }
                     </div>
                   </div>
                   <div>
-                    <h4 class="text-sm font-semibold text-slate-700 mb-3">Pecahan Perlawanan</h4>
+                    <h4 class="text-sm font-semibold text-slate-700 mb-3">Perlawanan Mengikut KUP</h4>
                     <div class="h-64"><canvas id="chartMatchBreakdown"></canvas></div>
                   </div>
                 </div>
 
                 @if (s.perlawananDaerah?.length) {
                   <div>
-                    <h4 class="text-sm font-semibold text-slate-700 mb-3">Pecahan Perlawanan Didaftarkan Mengikut Daerah</h4>
+                    <h4 class="text-sm font-semibold text-slate-700 mb-3">Rekod Pegawai Mengikut Daerah</h4>
                     <div class="rounded-lg border border-slate-200 divide-y divide-slate-100 overflow-hidden">
                       @for (d of s.perlawananDaerah; track d.daerah) {
                         <div>
@@ -435,7 +438,7 @@ declare const Chart: any;
                             <span class="font-semibold text-slate-800 text-xs sm:text-sm flex-1 min-w-0 truncate">{{ d.daerah }}</span>
                             <span class="text-[10px] text-slate-400 hidden sm:inline shrink-0">{{ d.pengadil.length }} pengadil</span>
                             <span class="px-2 py-0.5 rounded bg-slate-200 text-slate-700 text-xs font-bold shrink-0 whitespace-nowrap">
-                              {{ d.total }}<span class="hidden sm:inline"> perlawanan</span>
+                              {{ d.total }} rekod
                             </span>
                             <span class="px-2 py-0.5 rounded bg-emerald-100 text-emerald-700 text-xs font-semibold hidden md:inline">✓ {{ d.disahkan }} disahkan</span>
                           </button>
@@ -859,7 +862,7 @@ export class AdminStatisticsComponent implements OnInit, OnDestroy {
         route: item.route, applicationType: item.type,
       })),
       { label: 'Lantikan', value: s.lantikan?.total || 0, icon: 'assignment_ind', color: '#10b981', tab: 'lantikan', route: '/admin/lantikan' },
-      { label: 'Perlawanan', value: s.matches?.uniqueMatches || 0, icon: 'sports_soccer', color: '#f97316', sub: (s.matches?.total || 0) + ' rekod', tab: 'perlawanan' },
+      { label: 'Perlawanan Dikenal Pasti', value: s.matches?.uniqueMatches || 0, icon: 'sports_soccer', color: '#f97316', sub: (s.matches?.total || 0) + ' rekod pegawai', tab: 'perlawanan' },
       { label: 'Penilaian', value: s.ratings?.total || 0, icon: 'assessment', color: '#3b82f6', sub: s.ratings?.average ? 'Purata: ' + s.ratings.average : undefined, tab: 'penilaian' },
       { label: 'Telegram · semua tahun', value: `${s.telegram?.linked || 0}/${s.telegram?.total || 0}`, icon: 'send', color: '#0088cc', sub: `${tgPct}% semua akaun dipaut` },
     ];
@@ -964,7 +967,7 @@ export class AdminStatisticsComponent implements OnInit, OnDestroy {
   }
 
   private renderMatchCharts(): void {
-    const top = this.s.matches?.topPengadil || [];
+    const top = this.s.matches?.topKup ?? this.s.matches?.topPengadil ?? [];
     if (top.length) {
       this.makeChart('chartMatchBreakdown', 'bar', {
         labels: top.map((r: any) => r.name),

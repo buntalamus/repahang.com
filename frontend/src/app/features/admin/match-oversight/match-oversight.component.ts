@@ -272,6 +272,11 @@ import { LoadingComponent } from '../../../shared/components/loading/loading.com
                               [class.hover:underline]="o.user_id"
                               (click)="o.user_id && profileModal.open(o.user_id)">{{ o.nama }}</span>
                         @if (o.jenis_pengadil) {<span class="text-slate-400 font-normal"> ({{ o.jenis_pengadil }})</span>}
+                        @if (o.status_pp !== undefined && getStatusLabel(o.status_pp) !== getStatusLabel(selectedMatch.status_pp)) {
+                          <span class="ml-1.5 inline-flex rounded-full px-1.5 py-0.5 text-[10px]" [class]="getStatusClass(o.status_pp)">
+                            {{ getStatusLabel(o.status_pp) }}
+                          </span>
+                        }
                       </td>
                     </tr>
                   }

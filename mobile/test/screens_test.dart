@@ -30,7 +30,10 @@ final Map<String, Object> _responses = {
     'data': {
       'year': 2026, 'total': 62, 'telegram': {'total': 95, 'linked': 90},
       'lantikan': {'total': 120, 'diterima': 110, 'ditolak': 8, 'belum': 2},
-      'matches': {'uniqueMatches': 227, 'total': 241, 'topPengadil': [{'name': 'SHAHRUL HAKIMI', 'count': 9}, {'name': 'KAMAL SALLEH', 'count': 7}]},
+      'matches': {
+        'uniqueMatches': 227, 'total': 241, 'legacyRecords': 12, 'kupUniqueCount': 61,
+        'topKup': [{'id': 31, 'name': 'SHAHRUL HAKIMI', 'count': 9}, {'id': 37, 'name': 'KAMAL SALLEH', 'count': 7}],
+      },
       'ratings': {'average': 8.3, 'total': 72, 'distribution': {'10': 0, '1-3': 0, '4-5': 1, '6-7': 20, '8-9': 51}, 'rankings': []},
       'annualRegistration': {'fitness': {'lulus': 40, 'tidak_lulus': 3, 'tidak_hadir': 2, 'belum': 17}, 'seminar': {'hadir': 50, 'tidak_hadir': 2, 'belum': 10}, 'patch_eligible': 38},
       'applications': {'byType': {
@@ -425,6 +428,21 @@ void main() {
     await _show(tester, 'admin_pengguna');
     await tester.pumpWidget(MaterialApp(theme: buildTheme(), home: const AdminTetapanScreen()));
     await _show(tester, 'admin_tetapan');
+  });
+
+  testWidgets('admin statistik membezakan perlawanan dan rekod pegawai', (tester) async {
+    _login('Admin');
+    await tester.pumpWidget(MaterialApp(theme: buildTheme(), home: const AdminStatistikScreen()));
+    await tester.pumpAndSettle();
+    final matches = find.widgetWithText(ChoiceChip, 'Perlawanan');
+    await tester.ensureVisible(matches);
+    await tester.tap(matches);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Perlawanan dikenal pasti'), findsOneWidget);
+    expect(find.text('Rekod pegawai'), findsOneWidget);
+    expect(find.text('Rekod tanpa pautan'), findsOneWidget);
+    expect(find.text('Top 10 KUP paling aktif'), findsOneWidget);
   });
 
   testWidgets('telefon sempit', (tester) async {

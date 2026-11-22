@@ -1,6 +1,16 @@
 [
   {
     "release_version": "1.4.0+8",
+    "patch": 13,
+    "date": "2026-11-23",
+    "changes": [
+      "Dalam Rekod Perlawanan Admin, lantikan rasmi dipaparkan satu baris bagi setiap perlawanan. Buka butiran untuk melihat semua KUP dan jawatan masing-masing.",
+      "Statistik Admin membezakan jumlah perlawanan yang dikenal pasti daripada jumlah rekod pegawai. Rekod tanpa pautan ditunjukkan berasingan.",
+      "Kedudukan KUP paling aktif mengira perlawanan setiap pegawai, termasuk tugas sebagai Penolong Pengadil dan Pengadil Ke-4."
+    ]
+  },
+  {
+    "release_version": "1.4.0+8",
     "patch": 12,
     "date": "2026-11-17",
     "changes": [
