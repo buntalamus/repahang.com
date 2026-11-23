@@ -16,6 +16,7 @@ import 'package:refpahang/screens/chat_screen.dart';
 import 'package:refpahang/screens/daerah_screens.dart';
 import 'package:refpahang/screens/notifikasi_screen.dart';
 import 'package:refpahang/screens/permohonan_form_screen.dart';
+import 'package:refpahang/screens/semakan_screen.dart';
 import 'package:refpahang/screens/statistik_screen.dart';
 import 'package:refpahang/theme.dart';
 
@@ -418,6 +419,37 @@ void main() {
     await tester.pumpWidget(MaterialApp(theme: buildTheme(), home: const ChatScreen()));
     await _show(tester, 'chat');
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('PP Daerah boleh melihat rekod rentas daerah tanpa tindakan', (tester) async {
+    final original = _responses['/api/pp-verify-match.php']!;
+    addTearDown(() => _responses['/api/pp-verify-match.php'] = original);
+    _responses['/api/pp-verify-match.php'] = {
+      'error': false,
+      'statistics': {'pending': 0, 'admin_pending': 1},
+      'matches': [
+        {
+          'id': 9000, 'match_group_id': 'group-cross', 'is_grouped': true, 'admin_review_required': true,
+          'home_team': 'Pekan Ujian', 'away_team': 'Kuantan Ujian', 'tarikh': _day(0), 'masa': '16:00',
+          'tempat': 'Padang Ujian', 'status_pp': 'Belum Disahkan',
+          'officials': [
+            {'nama': 'Pengadil Ujian', 'jawatan': 'Pengadil', 'daerah': 'Pekan'},
+            {'nama': 'Penolong Ujian', 'jawatan': 'Penolong Pengadil 1', 'daerah': 'Kuantan'},
+          ],
+        },
+      ],
+    };
+    _login('PP Daerah');
+    await tester.pumpWidget(MaterialApp(theme: buildTheme(), home: const Scaffold(body: PengesahanView())));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Menunggu Admin (1)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pekan Ujian vs Kuantan Ujian'));
+    await tester.pumpAndSettle();
+    expect(find.text('Menunggu Admin. Rekod ini untuk makluman PP Daerah.'), findsOneWidget);
+    expect(find.text('Pengadil: Pengadil Ujian · Pekan'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Sahkan'), findsNothing);
+    expect(find.widgetWithText(OutlinedButton, 'Tolak'), findsNothing);
   });
 
   testWidgets('admin statistik pengguna tetapan', (tester) async {

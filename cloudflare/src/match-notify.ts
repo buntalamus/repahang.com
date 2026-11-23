@@ -3,6 +3,7 @@ import type { Env } from './types';
 import { baseUrl } from './php/email';
 import { contactRecipient, districtPPs, notifyAll } from './notify';
 import type { ContactRow, Notice } from './notify';
+import { matchReviewStaff } from './match-review-scope';
 
 export type MatchDecision = 'verify' | 'reject' | 'revert' | 'delete';
 
@@ -54,7 +55,7 @@ export async function notifyMatchDecision(env: Env, userIds: Array<number | null
     accent,
     mailType: 'pengesahan',
     paragraphs: [`Rekod perlawanan anda ${verb}.`,
-      decision === 'reject' ? 'Sila semak rekod tersebut dan hubungi Pegawai Pembangunan Daerah jika perlu.'
+      decision === 'reject' ? `Sila semak rekod tersebut dan hubungi ${actor} jika perlu.`
         : decision === 'delete' ? 'Rekod ini tidak lagi dikira dalam sejarah perlawanan anda.'
           : 'Sila log masuk untuk menyemak sejarah perlawanan anda.'],
     rows,
@@ -65,22 +66,27 @@ export async function notifyMatchDecision(env: Env, userIds: Array<number | null
   return notifyAll(env, recipients.map(contactRecipient), notice);
 }
 
-/** The PP Daerah who verifies a referee's records hears when an unverified record is edited or deleted. */
+/** Notify the reviewer and the relevant read-only districts when an unverified record changes. */
 export async function notifyVerifierOfRecordChange(env: Env, refereeId: number, change: 'edit' | 'delete',
-  match: MatchSummary): Promise<number> {
+  match: MatchSummary & { match_group_id?: string | null }): Promise<number> {
   const referee = await env.DB.prepare(`SELECT nama_penuh,COALESCE(NULLIF(persatuan_id,0),district_id) AS district
     FROM users WHERE id=?`).bind(refereeId).first<{ nama_penuh: string; district: number | null }>();
-  if (!referee?.district) return 0;
-  const pps = await districtPPs(env, referee.district);
+  if (!referee) return 0;
+  const audience = match.match_group_id
+    ? (await env.DB.prepare('SELECT district_id FROM match_admin_review_districts WHERE match_group_id=?')
+      .bind(match.match_group_id).all<{ district_id: number }>()).results.map(row => row.district_id)
+    : [];
+  const recipients = audience.length ? await matchReviewStaff(env, audience, true) : await districtPPs(env, referee.district);
   const pasukan = `${match.home_team ?? ''} lwn ${match.away_team ?? ''}`;
   const day = dayText(match.tarikh);
   const verb = change === 'edit' ? 'dikemaskini' : 'dipadam';
-  return notifyAll(env, pps.map((pp) => ({ ...contactRecipient(pp), telegramChatId: null })), {
+  return notifyAll(env, recipients.map(person => ({ ...contactRecipient(person), telegramChatId: null })), {
     subject: `Rekod Perlawanan ${change === 'edit' ? 'Dikemaskini' : 'Dipadam'}: ${pasukan} (${day})`,
     title: `Rekod Perlawanan ${change === 'edit' ? 'Dikemaskini' : 'Dipadam'}`,
     mailType: 'pengesahan',
     paragraphs: [`${referee.nama_penuh} telah ${verb} rekod perlawanan yang belum disahkan.`,
-      change === 'edit' ? 'Sila semak rekod terkini sebelum membuat pengesahan.'
+      audience.length ? 'Rekod rentas daerah dikendalikan oleh Admin. Lihat senarai KUP terkini dalam Rekod Perlawanan.'
+        : change === 'edit' ? 'Sila semak rekod terkini sebelum membuat pengesahan.'
         : 'Rekod ini tidak lagi memerlukan pengesahan anda.'],
     rows: [['Pengadil', referee.nama_penuh], ['Perlawanan', pasukan], ['Tarikh', day],
       ...(match.tempat ? [['Tempat', String(match.tempat)] as [string, string]] : [])],

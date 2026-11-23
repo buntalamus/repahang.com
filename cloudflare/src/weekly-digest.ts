@@ -7,6 +7,7 @@ import { listAppointmentGaps } from './appointment-gaps';
 import { baseUrl, buildEmailTemplate, emailButton, emailGreeting, emailInfoTable, emailPara, sendEmail } from './php/email';
 import { h } from './php/format';
 import type { Env } from './types';
+import { adminMatchReviewSql } from './match-review-scope';
 
 interface Staff { id: number; nama_penuh: string; email: string; role: string; district: number | null }
 
@@ -41,8 +42,11 @@ export async function digestCounts(env: Env, staff: { role: string; district: nu
     one(`SELECT count(*) AS n FROM lantikan_pengadil lp JOIN jadual_perlawanan jp ON jp.id=lp.jadual_id
       JOIN kejohanan k ON k.id=jp.kejohanan_id WHERE lp.status='Ditolak'
       AND COALESCE(lp.tarikh_jawab,lp.updated_at)>=datetime('now','+8 hours','-7 days') ${scope('k.lantikan_persatuan_id')}`),
-    one(`SELECT count(DISTINCT COALESCE(match_group_id,'s'||id)) AS n FROM perlawanan
-      WHERE COALESCE(status_pp,'Belum Disahkan')='Belum Disahkan' ${scope('daerah_perlawanan_id')}`),
+    one(`SELECT count(DISTINCT COALESCE(p.match_group_id,'s'||p.id)) AS n FROM perlawanan p
+      WHERE COALESCE(NULLIF(p.status_pp,''),'Belum Disahkan')='Belum Disahkan'
+      ${district === null ? '' : `AND NOT ${adminMatchReviewSql('p')}
+        AND p.daerah_perlawanan_id IN (SELECT d.id FROM districts d
+          JOIN persatuan_bolasepak_daerah b ON b.daerah=d.nama WHERE b.id=?)`}`),
     one(district === null
       ? "SELECT count(*) AS n FROM permohonan WHERE status_workflow='Menunggu Admin'"
       : "SELECT count(*) AS n FROM permohonan WHERE status_workflow='Menunggu PP Daerah' AND persatuan_id=?"),

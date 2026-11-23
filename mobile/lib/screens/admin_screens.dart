@@ -74,6 +74,17 @@ class _AdminPerlawananScreenState extends State<AdminPerlawananScreen> {
               const SizedBox(width: 8),
               stat('doubtful', 'Meragukan', Tw.orange600),
             ]),
+            if (stats.containsKey('admin_pending'))
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: _status == 'admin_review' ? null : () => setState(() {
+                    _status = 'admin_review';
+                    _reload();
+                  }),
+                  child: Text('Menunggu Admin (${stats['admin_pending']})'),
+                ),
+              ),
             if (_status == 'doubtful') ...[
               const SizedBox(height: 10),
               const Text(
@@ -109,7 +120,11 @@ class _AdminPerlawananScreenState extends State<AdminPerlawananScreen> {
                           style: const TextStyle(fontSize: 12.5, color: AppColors.muted)),
                       const SizedBox(height: 6),
                       Wrap(spacing: 6, runSpacing: 4, children: [
-                        Pill(text(m['status_pp'], 'Belum Disahkan'), matchTone(text(m['status_pp'], ''))),
+                        Pill(
+                          m['admin_review_required'] == true && text(m['status_pp'], 'Belum Disahkan') == 'Belum Disahkan'
+                              ? 'Menunggu Admin' : text(m['status_pp'], 'Belum Disahkan'),
+                          matchTone(text(m['status_pp'], '')),
+                        ),
                         if (_overlaps(m).isNotEmpty)
                           Pill(_isDuplicate(m) ? 'Berganda' : 'Bertembung', _doubtTone, icon: Icons.warning_amber_rounded),
                       ]),
@@ -153,6 +168,8 @@ class _MatchActions extends StatefulWidget {
 class _MatchActionsState extends State<_MatchActions> {
   final _reason = TextEditingController();
   bool _busy = false;
+  bool _reviewed = false;
+  bool get _adminReview => widget.match['admin_review_required'] == true;
 
   @override
   void dispose() {
@@ -193,7 +210,10 @@ class _MatchActionsState extends State<_MatchActions> {
     }
     setState(() => _busy = true);
     try {
-      final body = {..._target, 'justification': reason};
+      final body = {
+        ..._target, 'justification': reason,
+        if (action == 'verify' && _adminReview) 'sahkan_pertindihan': _reviewed,
+      };
       final result = action == null
           ? await Api.instance.delete('/api/admin-matches.php', body)
           : await Api.instance.post('/api/admin-matches.php', {...body, 'action': action});
@@ -201,7 +221,10 @@ class _MatchActionsState extends State<_MatchActions> {
       showToast(context, text(result['message'], 'Berjaya dikemaskini.'));
       Navigator.pop(context, true);
     } on ApiException catch (error) {
-      if (mounted) showToast(context, error.message, ToastType.error);
+      if (mounted) {
+        showToast(context, error.message, ToastType.error);
+        if (error.status == 409 && action == 'verify' && _adminReview) Navigator.pop(context, true);
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -215,7 +238,11 @@ class _MatchActionsState extends State<_MatchActions> {
         text(m['skor_${k}_home'], '').isEmpty ? '' : '${k.toUpperCase()} ${m['skor_${k}_home']}-${m['skor_${k}_away']}';
     final scores = ['ht', 'ft', 'et', 'ps'].map(score).where((s) => s.isNotEmpty).join(' · ');
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Align(alignment: Alignment.centerLeft, child: Pill(status.isEmpty ? 'Belum Disahkan' : status, matchTone(status))),
+      Align(alignment: Alignment.centerLeft, child: Pill(
+        status.isEmpty || status == 'Belum Disahkan'
+            ? (_adminReview ? 'Menunggu Admin' : 'Belum Disahkan') : status,
+        matchTone(status),
+      )),
       const SizedBox(height: 8),
       Text('${text(m['home_team'])} vs ${text(m['away_team'])}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
       Text('${formatDayDate(m['tarikh'])} · ${formatTime(m['masa'])}', style: const TextStyle(color: AppColors.muted)),
@@ -263,17 +290,26 @@ class _MatchActionsState extends State<_MatchActions> {
       for (final o in _rows(m['officials']))
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Text('${text(o['jawatan'])}: ${text(o['nama'])}', style: const TextStyle(fontSize: 14)),
+          child: Text('${text(o['jawatan'])}: ${text(o['nama'])}'
+              '${_adminReview && o['daerah'] != null ? ' · ${o['daerah']}' : ''}', style: const TextStyle(fontSize: 14)),
+        ),
+      if (_adminReview && _overlaps(m).isNotEmpty)
+        CheckboxListTile(
+          value: _reviewed,
+          onChanged: _busy ? null : (v) => setState(() => _reviewed = v ?? false),
+          title: const Text('Saya telah menyemak pertindihan dan perlawanan ini sah.'),
+          controlAffinity: ListTileControlAffinity.leading,
+          contentPadding: EdgeInsets.zero,
         ),
       const SizedBox(height: 12),
-      LabeledField(label: 'Justifikasi (Override Admin)', controller: _reason, maxLines: 3,
+      LabeledField(label: _adminReview ? 'Justifikasi Pengesahan Admin' : 'Justifikasi (Override Admin)', controller: _reason, maxLines: 3,
           hint: 'Wajib untuk sahkan, tolak atau padam'),
       Row(children: [
         Expanded(
           child: FilledButton(
             style: FilledButton.styleFrom(backgroundColor: Tw.emerald600, foregroundColor: Colors.white),
-            onPressed: _busy ? null : () => _run('verify'),
-            child: const Text('Sahkan'),
+            onPressed: _busy || (_adminReview && _overlaps(m).isNotEmpty && !_reviewed) ? null : () => _run('verify'),
+            child: Text(_adminReview ? 'Sahkan Semua' : 'Sahkan'),
           ),
         ),
         const SizedBox(width: 8),

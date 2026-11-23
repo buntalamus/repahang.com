@@ -2,6 +2,7 @@ import { currentUser, json } from './auth';
 import type { Env } from './types';
 import { APPLICATION_CATEGORY_SQL, countApplicationRows } from './application-category';
 import { ACTIVE_SESSION_SQL, loadSessionYears } from './application-year';
+import { adminMatchReviewSql } from './match-review-scope';
 
 export async function assessorDashboard(request: Request, env: Env): Promise<Response> {
   const user = await currentUser(request, env);
@@ -115,8 +116,8 @@ export async function districtOverview(request: Request, env: Env): Promise<Resp
           THEN COALESCE(p.match_group_id,CAST(p.id AS TEXT)) END) AS this_month,
         COUNT(DISTINCT CASE WHEN p.status_pp='Disahkan'
           THEN COALESCE(p.match_group_id,CAST(p.id AS TEXT)) END) AS verified,
-        COUNT(DISTINCT CASE WHEN p.status_pp IS NULL OR p.status_pp=''
-          OR p.status_pp='Belum Disahkan'
+        COUNT(DISTINCT CASE WHEN (p.status_pp IS NULL OR p.status_pp=''
+          OR p.status_pp='Belum Disahkan') AND NOT ${adminMatchReviewSql('p')}
           THEN COALESCE(p.match_group_id,CAST(p.id AS TEXT)) END) AS pending
       FROM perlawanan p JOIN users u ON u.id=p.user_id
       WHERE substr(p.tarikh,1,4)=? AND ${DISTRICT_MATCH_SCOPE}

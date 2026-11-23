@@ -1,6 +1,7 @@
 import {originalEmail} from './original-templates';
 import { reachStaff } from './channels';
 import { h } from './php/format';
+import { buildEmailTemplate, emailButton, emailPara, baseUrl } from './php/email';
 import { sendRefpahangEmail } from '../mail';
 import { notifyVerifierOfRecordChange } from './match-notify';
 import type { MatchSummary } from './match-notify';
@@ -9,6 +10,7 @@ import { boundedJson } from './request';
 import type { Env } from './types';
 import { wroteRow } from './d1-changes';
 import { conflictSummary, findMatchConflicts, teamPair } from './match-conflicts';
+import { matchReviewStaff } from './match-review-scope';
 
 const scoreFields = [
   'skor_ht_home', 'skor_ht_away', 'skor_ft_home', 'skor_ft_away',
@@ -29,7 +31,6 @@ function matchPosition(value: unknown): string | null {
   if (text === 'pegawai ke4' || text === 'pegawai keempat') return 'Pengadil Ke-4';
   return POSITIONS.find((item) => item.toLowerCase() === text) ?? null;
 }
-type Recipient = { id: number; nama_penuh: string; email: string | null };
 
 function positiveId(value: unknown): number | null {
   if (!/^[1-9]\d*$/.test(String(value))) return null;
@@ -196,39 +197,41 @@ async function addMatch(input: Record<string, unknown>, env: Env,
     .bind(fingerprint).first();
   if (duplicate) return json({ error: true,
     message: 'Perlawanan ini telah direkodkan. Semak rekod perlawanan anda atau minta pegawai yang mendaftar berkongsi maklumatnya.' }, 409);
-  const [district, users, districtApprovers] = await Promise.all([
+  const [district, users] = await Promise.all([
     env.DB.prepare('SELECT id,nama FROM districts WHERE id=?').bind(districtId)
       .first<{ id: number; nama: string }>(),
-    env.DB.prepare(`SELECT u.id,u.nama_penuh,u.aktif,
+    env.DB.prepare(`SELECT u.id,u.nama_penuh,u.aktif,d.id AS official_district_id,
       CASE WHEN u.role='Pengadil' OR (u.role='PP Daerah' AND
         (u.jenis_pengadil IN ('Pengadil Negeri','Pengadil Kebangsaan','Kelas III FAM','Kelas I FAM')
          OR EXISTS (SELECT 1 FROM permohonan ref WHERE ref.user_id=u.id
            AND ref.jenis_borang='pengadil_berdaftar' AND ref.status='Approved'
            AND COALESCE(ref.jenis_pengadil,'') NOT IN ('Penilai Pengadil','Pegawai Pembangunan'))))
         THEN 1 ELSE 0 END AS can_referee
-      FROM users u WHERE u.id IN (${officials.map(() => '?').join(',')})`)
+      FROM users u
+      LEFT JOIN persatuan_bolasepak_daerah b ON b.id=u.persatuan_id
+      LEFT JOIN districts d ON d.nama=b.daerah
+      WHERE u.id IN (${officials.map(() => '?').join(',')})`)
       .bind(...officials.map((item) => item.user_id))
-      .all<{ id: number; nama_penuh: string; aktif: number; can_referee: number }>(),
-    env.DB.prepare(`SELECT u.id,u.nama_penuh,u.email FROM users u
-      JOIN persatuan_bolasepak_daerah p ON p.id=u.persatuan_id
-      JOIN districts d ON d.nama=p.daerah
-      WHERE u.role='PP Daerah' AND u.aktif=1 AND d.id=?`)
-      .bind(districtId).all<Recipient>(),
+      .all<{ id: number; nama_penuh: string; aktif: number; can_referee: number; official_district_id: number | null }>(),
   ]);
   if (!district) return json({ error: true, message: 'Daerah perlawanan tidak dijumpai.' }, 422);
   if (users.results.length !== officials.length || users.results.some((user) =>
     Number(user.aktif) !== 1 || Number(user.can_referee) !== 1)) {
     return json({ error: true, message: 'Semua pegawai perlawanan mesti mempunyai akaun pengadil yang aktif.' }, 422);
   }
+  const officialDistricts = new Set(users.results.flatMap(user => user.official_district_id === null ? [] : [user.official_district_id]));
+  const adminReview = officialDistricts.size > 1;
+  const audience = adminReview ? new Set([districtId, ...officialDistricts]) : new Set([districtId]);
+  const staff = await matchReviewStaff(env, [...audience], adminReview);
   const groupId = crypto.randomUUID();
   // Duplicates were refused above. An official clash with another match at the
-  // same time is still saved; the PP Daerah must review it before verifying.
+  // same time is saved for the designated reviewer to check before verification.
   const conflicts = (await findMatchConflicts(env, officials.map((item, index) => ({
     id: -1 - index, user_id: item.user_id, tarikh: date, masa: time, tempat: venue,
     home_team: home, away_team: away, match_group_id: groupId,
   })))).get(`g:${groupId}`) ?? [];
   const formattedDate = date.split('-').reverse().join('/');
-  const message = `${actorName} telah merekod perlawanan ${home} vs ${away} pada ${formattedDate} di ${venue} (${district.nama}). ${officials.length} pegawai perlawanan. Sila semak dan sahkan.`;
+  const message = `${actorName} telah merekod perlawanan ${home} vs ${away} pada ${formattedDate} di ${venue} (${district.nama}). ${officials.length} pegawai perlawanan.`;
   const statements: D1PreparedStatement[] = officials.map((item, index) => env.DB.prepare(`
     INSERT INTO perlawanan(match_dedup_key,match_group_id,user_id,submitted_by,tarikh,masa,jenis,nama_kejohanan,
       tempat,jawatan,home_team,away_team,daerah_perlawanan_id,
@@ -237,17 +240,30 @@ async function addMatch(input: Record<string, unknown>, env: Env,
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now','+8 hours'))`)
     .bind(index === 0 ? fingerprint : null, groupId, item.user_id, actorId, date, time, kind, tournament, venue, item.jawatan,
       home, away, districtId, ...scores, weather));
-  for (const approver of districtApprovers.results) {
+  if (adminReview) {
+    statements.push(...[...audience].map(id => env.DB.prepare(`INSERT INTO match_admin_review_districts
+      (match_group_id,district_id) VALUES(?,?)`).bind(groupId, id)));
+  }
+  const notices = staff.map(recipient => {
+    const readOnly = adminReview && recipient.role === 'PP Daerah';
+    return { recipient, readOnly,
+      type: adminReview ? 'Perlawanan Rentas Daerah' : 'Perlawanan Baru',
+      subject: readOnly ? 'Makluman Rekod Perlawanan Rentas Daerah'
+        : adminReview ? 'Perlawanan Rentas Daerah untuk Pengesahan' : 'Perlawanan Baru Untuk Pengesahan',
+      body: `${message} ${readOnly ? 'Rekod ini menunggu pengesahan Admin.' : 'Sila semak dan sahkan.'}`,
+    };
+  });
+  for (const { recipient, type, subject, body } of notices) {
     statements.push(env.DB.prepare(`INSERT INTO notifications(user_id,type,subject,message,created_at)
-      VALUES(?,'Perlawanan Baru','Perlawanan Baru Untuk Pengesahan',?,datetime('now','+8 hours'))`)
-      .bind(approver.id, message));
+      VALUES(?,?,?,?,datetime('now','+8 hours'))`)
+      .bind(recipient.id, type, subject, body));
   }
   for (const official of officials) {
     if (official.user_id === actorId) continue;
     statements.push(env.DB.prepare(`INSERT INTO notifications(user_id,type,subject,message,created_at)
       VALUES(?,'Rekod Perlawanan','Rekod Perlawanan Baru Dimasukkan',?,datetime('now','+8 hours'))`)
       .bind(official.user_id,
-        `${actorName} telah merekodkan anda sebagai ${official.jawatan} dalam perlawanan ${home} vs ${away} pada ${formattedDate} di ${venue}.`));
+        `${actorName} telah merekodkan anda sebagai ${official.jawatan} dalam perlawanan ${home} vs ${away} pada ${formattedDate} di ${venue}.${adminReview ? ' Rekod menunggu pengesahan Admin.' : ''}`));
   }
   let results: D1Result[];
   try {
@@ -261,19 +277,25 @@ async function addMatch(input: Record<string, unknown>, env: Env,
   }
   const matchIds = results.slice(0, officials.length).map((result) => result.meta.last_row_id);
   let emailsSent = 0;
-  const tgText = `<b>🆕 Perlawanan Baru Untuk Pengesahan</b>\n\n${h(actorName)} merekodkan perlawanan `
-    + `<b>${h(home)} lwn ${h(away)}</b> pada ${h(formattedDate)} di ${h(venue)}.\n\nSila semak di app atau portal.`;
-  for (const approver of districtApprovers.results) {
-    // The in-app notice above reaches app users; Telegram next; email only if neither.
-    if (await reachStaff(env, approver.id, tgText)) continue;
-    if (!approver.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(approver.email)) continue;
+  for (const { recipient, readOnly, subject, body } of notices) {
     try {
+      if (await reachStaff(env, recipient.id, `<b>${h(subject)}</b>\n\n${h(body)}\n\nSila buka app atau portal.`)) continue;
+      if (!recipient.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipient.email)) continue;
+      if (adminReview) {
+        const url = baseUrl(env) + (readOnly
+          ? '/pp-daerah/pengesahan-perlawanan?status=admin_review' : '/admin/perlawanan?status=admin_review');
+        const html = buildEmailTemplate(subject, '#2563EB', '',
+          emailPara(h(body)) + emailButton(url, readOnly ? 'Lihat Rekod' : 'Semak Perlawanan'));
+        await sendRefpahangEmail(env,'pengesahan',recipient.email,recipient.nama_penuh,subject,html,body);
+        emailsSent++;
+        continue;
+      }
       const emailOfficials=officials.map(official=>({...official,
         nama:users.results.find(user=>user.id===official.user_id)?.nama_penuh || ''}));
-      const {html,text}=await originalEmail(env,'groupMatch',[approver.nama_penuh,actorName,
+      const {html,text}=await originalEmail(env,'groupMatch',[recipient.nama_penuh,actorName,
         {home_team:home,away_team:away,tarikh:date,masa:time,jenis:kind,nama_kejohanan:tournament,
           tempat:venue},emailOfficials,district.nama]);
-      await sendRefpahangEmail(env,'pengesahan',approver.email,approver.nama_penuh,
+      await sendRefpahangEmail(env,'pengesahan',recipient.email,recipient.nama_penuh,
         'Perlawanan Persahabatan Baru - Pengesahan Diperlukan',html,text);
       emailsSent++;
     } catch {
@@ -281,8 +303,9 @@ async function addMatch(input: Record<string, unknown>, env: Env,
     }
   }
   return json({ error: false,
-    message: `Rekod perlawanan berjaya ditambah untuk ${officials.length} pegawai.${conflicts.length
-      ? ` Perhatian: ${conflictSummary(conflicts)} PP Daerah akan menyemak rekod ini sebelum disahkan.` : ''}`,
+    message: `Rekod perlawanan berjaya ditambah untuk ${officials.length} pegawai.${adminReview ? ' Rekod menunggu pengesahan Admin kerana KUP daripada beberapa daerah.' : ''}${conflicts.length
+      ? ` Perhatian: ${conflictSummary(conflicts)} ${adminReview ? 'Admin' : 'PP Daerah'} akan menyemak rekod ini sebelum disahkan.` : ''}`,
+    admin_review_required: adminReview,
     pertindihan: conflicts,
     match_group_id: groupId, match_ids: matchIds, emails_sent: emailsSent });
 }
@@ -350,9 +373,9 @@ async function editMatch(input: Record<string, unknown>, env: Env, userId: numbe
 async function deleteMatch(input: Record<string, unknown>, env: Env, userId: number): Promise<Response> {
   const matchId = positiveId(input.match_id);
   if (!matchId) return json({ error: true, message: 'ID perlawanan diperlukan.' }, 400);
-  const match = await env.DB.prepare(`SELECT id,lantikan_id,status_pp,home_team,away_team,tarikh
+  const match = await env.DB.prepare(`SELECT id,lantikan_id,match_group_id,status_pp,home_team,away_team,tarikh
     FROM perlawanan WHERE id=? AND user_id=?`).bind(matchId, userId)
-    .first<{ id: number; lantikan_id: number | null; status_pp: string | null;
+    .first<{ id: number; lantikan_id: number | null; match_group_id: string | null; status_pp: string | null;
       home_team: string | null; away_team: string | null; tarikh: string }>();
   if (!match) return json({ error: true, message: 'Perlawanan tidak dijumpai atau anda tidak mempunyai akses.' }, 403);
   if (match.lantikan_id) return json({ error: true, message: 'Rekod lantikan rasmi tidak boleh dipadam.' }, 403);
@@ -371,8 +394,8 @@ async function deleteMatch(input: Record<string, unknown>, env: Env, userId: num
   return json({ error: false, message: 'Rekod perlawanan berjaya dipadam.' });
 }
 
-async function tellVerifier(env: Env, userId: number, change: 'edit' | 'delete', match: MatchSummary):
-  Promise<void> {
+async function tellVerifier(env: Env, userId: number, change: 'edit' | 'delete',
+  match: MatchSummary & { match_group_id?: string | null }): Promise<void> {
   try { await notifyVerifierOfRecordChange(env, userId, change, match); } catch (error) {
     console.error('[pengadil-match-manage] verifier notice failed', error instanceof Error ? error.message : error);
   }

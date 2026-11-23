@@ -82,6 +82,7 @@ class _PengesahanViewState extends State<PengesahanView> {
           FilterChips<String>(
             options: [
               ('pending', 'Menunggu (${stats['pending'] ?? 0})'),
+              if (stats.containsKey('admin_pending')) ('admin_review', 'Menunggu Admin (${stats['admin_pending']})'),
               ('doubtful', 'Meragukan (${stats['doubtful'] ?? 0})'),
               ('verified', 'Disahkan (${stats['verified'] ?? 0})'),
               ('rejected', 'Ditolak (${stats['rejected'] ?? 0})'),
@@ -132,7 +133,7 @@ class _PengesahanViewState extends State<PengesahanView> {
               ),
           ]),
         ),
-        Pill(pending ? 'Menunggu' : status, _verifyTone(status)),
+        Pill(pending ? (m['admin_review_required'] == true ? 'Menunggu Admin' : 'Menunggu') : status, _verifyTone(status)),
       ]),
     );
   }
@@ -155,6 +156,7 @@ class _VerifyFormState extends State<_VerifyForm> {
 
   Map<String, dynamic> get m => widget.match;
   bool get _pending => text(m['status_pp'], '').isEmpty || m['status_pp'] == 'Belum Disahkan';
+  bool get _readOnly => m['admin_review_required'] == true;
 
   @override
   void dispose() {
@@ -174,6 +176,7 @@ class _VerifyFormState extends State<_VerifyForm> {
   }
 
   Future<void> _submit(String action) async {
+    if (_readOnly) return;
     if (action == 'verify' && _conflicts.isNotEmpty && (!_reviewed || _notes.text.trim().isEmpty)) {
       showToast(context, 'Tandakan semakan pertindihan dan isi catatan sebelum mengesahkan.', ToastType.error);
       return;
@@ -230,9 +233,10 @@ class _VerifyFormState extends State<_VerifyForm> {
       for (final o in officials)
         Padding(
           padding: const EdgeInsets.only(top: 6),
-          child: Text('${text(o['jawatan'])}: ${text(o['nama'])}', style: const TextStyle(fontSize: 14)),
+          child: Text('${text(o['jawatan'])}: ${text(o['nama'])}'
+              '${_readOnly && o['daerah'] != null ? ' · ${o['daerah']}' : ''}', style: const TextStyle(fontSize: 14)),
         ),
-      if (_conflicts.isNotEmpty) ...[
+      if (!_readOnly && _conflicts.isNotEmpty) ...[
         const SizedBox(height: 16),
         Container(
           padding: const EdgeInsets.all(14),
@@ -274,28 +278,35 @@ class _VerifyFormState extends State<_VerifyForm> {
         ),
       ],
       const SizedBox(height: 16),
-      LabeledField(label: 'Catatan', required: _conflicts.isNotEmpty, controller: _notes, maxLines: 2,
-          hint: _conflicts.isEmpty ? 'Pilihan' : null),
-      if (_pending)
-        Row(children: [
-          Expanded(
-            child: OutlinedButton(
-              onPressed: _busy ? null : () => _submit('reject'),
-              style: OutlinedButton.styleFrom(foregroundColor: Tw.rose600, side: const BorderSide(color: Tw.rose300)),
-              child: const Text('Tolak'),
+      if (_readOnly)
+        Text(_pending
+            ? 'Menunggu Admin. Rekod ini untuk makluman PP Daerah.'
+            : '${text(m['status_pp'])}. Rekod ini untuk makluman PP Daerah.',
+            style: const TextStyle(fontWeight: FontWeight.w600))
+      else ...[
+        LabeledField(label: 'Catatan', required: _conflicts.isNotEmpty, controller: _notes, maxLines: 2,
+            hint: _conflicts.isEmpty ? 'Pilihan' : null),
+        if (_pending)
+          Row(children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: _busy ? null : () => _submit('reject'),
+                style: OutlinedButton.styleFrom(foregroundColor: Tw.rose600, side: const BorderSide(color: Tw.rose300)),
+                child: const Text('Tolak'),
+              ),
             ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: FilledButton(
-              onPressed: _busy ? null : () => _submit('verify'),
-              style: FilledButton.styleFrom(backgroundColor: Tw.emerald600, foregroundColor: Colors.white),
-              child: const Text('Sahkan'),
+            const SizedBox(width: 12),
+            Expanded(
+              child: FilledButton(
+                onPressed: _busy ? null : () => _submit('verify'),
+                style: FilledButton.styleFrom(backgroundColor: Tw.emerald600, foregroundColor: Colors.white),
+                child: const Text('Sahkan'),
+              ),
             ),
-          ),
-        ])
-      else
-        OutlinedButton(onPressed: _busy ? null : () => _submit('revert'), child: const Text('Kembalikan ke Menunggu')),
+          ])
+        else
+          OutlinedButton(onPressed: _busy ? null : () => _submit('revert'), child: const Text('Kembalikan ke Menunggu')),
+      ],
     ]);
   }
 }

@@ -19,7 +19,7 @@ for (const id of [a,b,c]) {
   assert.deepEqual({...db.prepare('SELECT role,aktif,persatuan_id FROM users WHERE id=?').get(id)},
     {role:'Pengadil',aktif:1,persatuan_id:5});
 }
-const [d,e,f]=db.prepare(`SELECT id FROM users WHERE role='Pengadil' AND aktif=1 AND id NOT IN (96,97,98)
+const [d,e,f]=db.prepare(`SELECT id FROM users WHERE role='Pengadil' AND aktif=1 AND persatuan_id=5 AND id NOT IN (96,97,98)
   ORDER BY id LIMIT 3`).all().map(row=>Number(row.id));
 const nameOf=(id)=>db.prepare('SELECT nama_penuh FROM users WHERE id=?').get(id).nama_penuh;
 const ppCookie=await sessionCookie(db,pp);

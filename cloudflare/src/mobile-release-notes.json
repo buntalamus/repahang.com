@@ -1,6 +1,16 @@
 [
   {
     "release_version": "1.4.0+8",
+    "patch": 14,
+    "date": "2026-11-23",
+    "changes": [
+      "Rekod perlawanan dengan KUP daripada beberapa daerah menunggu pengesahan Admin. Admin memproses semua KUP dalam perlawanan sekali gus.",
+      "PP daerah asal KUP dan PP daerah lokasi perlawanan menerima makluman serta boleh melihat rekod dalam Menunggu Admin.",
+      "Paparan PP Daerah menyediakan rekod rentas daerah untuk makluman. Tindakan keputusan diuruskan oleh Admin, termasuk semakan pertindihan."
+    ]
+  },
+  {
+    "release_version": "1.4.0+8",
     "patch": 13,
     "date": "2026-11-23",
     "changes": [

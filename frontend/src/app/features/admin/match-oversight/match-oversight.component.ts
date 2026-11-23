@@ -2,6 +2,7 @@ import { Component, OnInit, OnDestroy } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { FormsModule } from '@angular/forms';
 import { DatePipe } from '@angular/common';
+import { ActivatedRoute } from '@angular/router';
 import { ApiService } from '../../../core/services/api.service';
 import { ToastService } from '../../../core/services/toast.service';
 import { ProfileModalService } from '../../../core/services/profile-modal.service';
@@ -16,7 +17,7 @@ import { LoadingComponent } from '../../../shared/components/loading/loading.com
       <app-loading message="Memuatkan rekod perlawanan..." />
     } @else {
       <!-- Stats -->
-      <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 mb-4">
+      <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 mb-4">
         <div class="bg-white rounded-xl p-4 border border-slate-200">
           <p class="text-2xl font-bold text-slate-900">{{ stats.total || 0 }}</p>
           <p class="text-xs text-slate-500">Jumlah</p>
@@ -25,6 +26,11 @@ import { LoadingComponent } from '../../../shared/components/loading/loading.com
           [class]="filterStatus === 'pending' ? 'border-amber-400 ring-1 ring-amber-200' : 'border-slate-200 hover:border-amber-300'">
           <p class="text-2xl font-bold text-amber-600">{{ stats.pending || 0 }}</p>
           <p class="text-xs text-amber-600">Menunggu</p>
+        </button>
+        <button (click)="setFilter('admin_review')" class="bg-white rounded-xl p-4 border text-left transition"
+          [class]="filterStatus === 'admin_review' ? 'border-blue-400 ring-1 ring-blue-200' : 'border-slate-200 hover:border-blue-300'">
+          <p class="text-2xl font-bold text-blue-700">{{ stats.admin_pending || 0 }}</p>
+          <p class="text-xs text-blue-700">Menunggu Admin</p>
         </button>
         <button (click)="setFilter('verified')" class="bg-white rounded-xl p-4 border text-left transition"
           [class]="filterStatus === 'verified' ? 'border-green-400 ring-1 ring-green-200' : 'border-slate-200 hover:border-green-300'">
@@ -64,7 +70,7 @@ import { LoadingComponent } from '../../../shared/components/loading/loading.com
           </label>
           <label class="text-xs text-slate-600">Status
             <select name="status" [(ngModel)]="filterStatus" (ngModelChange)="applySearch()" class="mt-1 w-full px-3 py-2 border border-slate-300 rounded-lg text-sm">
-              <option value="">Semua Status</option><option value="pending">Menunggu</option><option value="verified">Disahkan</option><option value="rejected">Ditolak</option><option value="doubtful">Meragukan</option>
+              <option value="">Semua Status</option><option value="pending">Menunggu</option><option value="admin_review">Menunggu Admin</option><option value="verified">Disahkan</option><option value="rejected">Ditolak</option><option value="doubtful">Meragukan</option>
             </select>
           </label>
           <label class="text-xs text-slate-600">Tahun
@@ -140,7 +146,7 @@ import { LoadingComponent } from '../../../shared/components/loading/loading.com
                   </td>
                   <td class="px-4 py-3">
                     <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium" [class]="getStatusClass(match.status_pp)">
-                      {{ getStatusLabel(match.status_pp) }}
+                      {{ getStatusLabel(match.status_pp, match.admin_review_required) }}
                     </span>
                     @if (match.pertindihan?.length) {
                       <span class="ml-1 inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-xs font-semibold bg-orange-100 text-orange-800">
@@ -199,7 +205,7 @@ import { LoadingComponent } from '../../../shared/components/loading/loading.com
             </div>
             <div class="flex items-center gap-2 shrink-0">
               <span class="px-2 py-0.5 rounded-full text-xs font-semibold" [class]="getStatusClass(selectedMatch.status_pp)">
-                {{ getStatusLabel(selectedMatch.status_pp) }}
+                {{ getStatusLabel(selectedMatch.status_pp, selectedMatch.admin_review_required) }}
               </span>
               <button (click)="closeModal()" class="text-slate-400 hover:text-slate-600 transition" aria-label="Tutup">
                 <span class="material-icons text-lg">close</span>
@@ -272,6 +278,9 @@ import { LoadingComponent } from '../../../shared/components/loading/loading.com
                               [class.hover:underline]="o.user_id"
                               (click)="o.user_id && profileModal.open(o.user_id)">{{ o.nama }}</span>
                         @if (o.jenis_pengadil) {<span class="text-slate-400 font-normal"> ({{ o.jenis_pengadil }})</span>}
+                        @if (selectedMatch.admin_review_required && o.daerah) {
+                          <span class="font-normal text-slate-600"> · {{ o.daerah }}</span>
+                        }
                         @if (o.status_pp !== undefined && getStatusLabel(o.status_pp) !== getStatusLabel(selectedMatch.status_pp)) {
                           <span class="ml-1.5 inline-flex rounded-full px-1.5 py-0.5 text-[10px]" [class]="getStatusClass(o.status_pp)">
                             {{ getStatusLabel(o.status_pp) }}
@@ -305,6 +314,12 @@ import { LoadingComponent } from '../../../shared/components/loading/loading.com
                     {{ processing ? 'Memproses...' : 'Tolak sebagai rekod berganda' }}
                   </button>
                 }
+                @if (selectedMatch.admin_review_required) {
+                  <label class="flex items-start gap-2 text-xs font-medium text-orange-900">
+                    <input type="checkbox" [(ngModel)]="conflictReviewed" class="mt-0.5" />
+                    Saya telah menyemak pertindihan dan perlawanan ini sah.
+                  </label>
+                }
               </div>
             }
 
@@ -317,7 +332,7 @@ import { LoadingComponent } from '../../../shared/components/loading/loading.com
             <div class="border-t border-slate-100 pt-3 space-y-2">
               <div class="flex items-center gap-1.5 mb-1">
                 <span class="material-icons text-sm text-orange-500">admin_panel_settings</span>
-                <span class="text-xs font-semibold text-orange-600">Override Admin</span>
+                <span class="text-xs font-semibold text-orange-600">{{ selectedMatch.admin_review_required ? 'Pengesahan Admin · Rentas Daerah' : 'Override Admin' }}</span>
                 <span class="text-xs text-slate-400">(justifikasi wajib)</span>
               </div>
               <textarea [(ngModel)]="justification" rows="2"
@@ -338,7 +353,7 @@ import { LoadingComponent } from '../../../shared/components/loading/loading.com
                     class="px-3 py-1.5 text-xs font-medium text-white bg-red-500 hover:bg-red-600 rounded-lg disabled:opacity-50">
                     {{ processing ? '...' : 'Tolak' }}
                   </button>
-                  <button (click)="submitOverride('verify')" [disabled]="processing"
+                  <button (click)="submitOverride('verify')" [disabled]="processing || (selectedMatch.admin_review_required && selectedMatch.pertindihan?.length && !conflictReviewed)"
                     class="px-4 py-1.5 text-xs font-semibold text-white bg-green-600 hover:bg-green-700 rounded-lg disabled:opacity-50">
                     {{ processing ? 'Memproses...' : (selectedMatch.is_grouped ? 'Sahkan Semua' : 'Sahkan') }}
                   </button>
@@ -399,14 +414,17 @@ export class AdminMatchOversightComponent implements OnInit, OnDestroy {
   showDeleteConfirm = false;
   justification = '';
   justificationError = '';
+  conflictReviewed = false;
 
   constructor(
     private api: ApiService,
     private toast: ToastService,
     public profileModal: ProfileModalService,
+    private route: ActivatedRoute,
   ) {}
 
   ngOnInit(): void {
+    if (this.route.snapshot.queryParamMap.get('status') === 'admin_review') this.filterStatus = 'admin_review';
     this.loadMatches();
   }
 
@@ -467,6 +485,7 @@ export class AdminMatchOversightComponent implements OnInit, OnDestroy {
     this.showDeleteConfirm = false;
     this.justification     = '';
     this.justificationError = '';
+    this.conflictReviewed = false;
   }
 
   closeModal(event?: MouseEvent): void {
@@ -488,8 +507,8 @@ export class AdminMatchOversightComponent implements OnInit, OnDestroy {
     return 'bg-red-100 text-red-800';
   }
 
-  getStatusLabel(status: string): string {
-    if (!status || status === 'Belum Disahkan') return 'Menunggu';
+  getStatusLabel(status: string, adminReview = false): string {
+    if (!status || status === 'Belum Disahkan') return adminReview ? 'Menunggu Admin' : 'Menunggu';
     return status;
   }
 
@@ -517,6 +536,9 @@ export class AdminMatchOversightComponent implements OnInit, OnDestroy {
 
     this.processing = true;
     const payload: any = { action, justification: this.justification };
+    if (action === 'verify' && this.selectedMatch.admin_review_required) {
+      payload.sahkan_pertindihan = this.conflictReviewed;
+    }
     if (this.selectedMatch.is_grouped && this.selectedMatch.match_group_id) {
       payload.match_group_id = this.selectedMatch.match_group_id;
     } else {
@@ -536,6 +558,10 @@ export class AdminMatchOversightComponent implements OnInit, OnDestroy {
       },
       error: (err: any) => {
         this.processing = false;
+        if (err?.error?.pertindihan?.length && this.selectedMatch) {
+          this.selectedMatch.pertindihan = err.error.pertindihan;
+          this.conflictReviewed = false;
+        }
         this.toast.apiError(err, 'Gagal memproses override.');
       },
     });

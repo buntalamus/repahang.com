@@ -3,8 +3,9 @@ import { notifyMatchDecision } from './match-notify';
 import type { MatchDecision, MatchSummary } from './match-notify';
 import { boundedJson } from './request';
 import type { Env } from './types';
-import { findMatchConflicts, type MatchRecord } from './match-conflicts';
+import { conflictSummary, findMatchConflicts, recordKey, type MatchRecord } from './match-conflicts';
 import { identifiedMatchKeySql } from './recorded-match-key';
+import { adminMatchReviewSql } from './match-review-scope';
 
 type MatchRow = Record<string, unknown> & {
   id: number; match_group_id: string | null; jadual_id: number | null; pengadil_id: number;
@@ -12,6 +13,7 @@ type MatchRow = Record<string, unknown> & {
 };
 
 const FIXTURE_GROUP_PREFIX = 'jadual:';
+const adminReview = adminMatchReviewSql('p');
 
 function idOf(value: unknown): number | null {
   if (typeof value !== 'number' && typeof value !== 'string') return null;
@@ -77,6 +79,7 @@ async function listMatches(request: Request, env: Env): Promise<Response> {
   // Pending review takes priority, and a group is verified only if all its records are.
   const grouped = `WITH grouped_matches AS (
     SELECT ${key('p','lp')} AS group_key,MAX(p.tarikh) AS day,MIN(p.id) AS first_id,
+      MAX(${adminReview}) AS admin_review_required,
       CASE WHEN MAX(${waiting})=1 THEN 'Belum Disahkan'
         WHEN MAX(p.status_pp='Tidak Disahkan')=1 THEN 'Tidak Disahkan'
         ELSE MIN(p.status_pp) END AS group_status
@@ -85,29 +88,33 @@ async function listMatches(request: Request, env: Env): Promise<Response> {
   const stats = await env.DB.prepare(`${grouped}
     SELECT COUNT(*) AS total,COUNT(CASE WHEN group_status='Belum Disahkan' THEN 1 END) AS pending,
       COUNT(CASE WHEN group_status='Disahkan' THEN 1 END) AS verified,
-      COUNT(CASE WHEN group_status='Tidak Disahkan' THEN 1 END) AS rejected FROM grouped_matches`)
-    .bind(...params).first<{ total: number; pending: number; verified: number; rejected: number }>();
+      COUNT(CASE WHEN group_status='Tidak Disahkan' THEN 1 END) AS rejected,
+      COUNT(CASE WHEN group_status='Belum Disahkan' AND admin_review_required THEN 1 END) AS admin_pending FROM grouped_matches`)
+    .bind(...params).first<{ total: number; pending: number; verified: number; rejected: number; admin_pending: number }>();
   const statistics = { ...stats, doubtful: conflicts.size };
   const statuses = { pending: 'Belum Disahkan', verified: 'Disahkan', rejected: 'Tidak Disahkan' };
   const filteredStatus = status === 'pending' || status === 'verified' || status === 'rejected' ? status : null;
   const groupFilter = status === 'doubtful' ? 'WHERE group_key IN (SELECT value FROM json_each(?))'
+    : status === 'admin_review' ? "WHERE group_status='Belum Disahkan' AND admin_review_required"
     : filteredStatus ? 'WHERE group_status=?' : '';
   const groupParams = status === 'doubtful' ? [JSON.stringify([...conflicts.keys()])]
     : filteredStatus ? [statuses[filteredStatus]] : [];
-  const totalItems = status === 'doubtful' ? conflicts.size : stats?.[filteredStatus ?? 'total'] ?? 0;
+  const totalItems = status === 'doubtful' ? conflicts.size
+    : stats?.[status === 'admin_review' ? 'admin_pending' : filteredStatus ?? 'total'] ?? 0;
   const currentPage = Math.min(page, Math.max(1,Math.ceil(totalItems/perPage)));
   const rows = await env.DB.prepare(`${grouped}, selected_groups AS (
       SELECT * FROM grouped_matches ${groupFilter} ORDER BY day DESC,first_id DESC LIMIT ? OFFSET ?
-    ) SELECT sg.group_key,sg.group_status,p.id,p.match_group_id,lp.jadual_id,p.tarikh,p.masa,p.jenis,p.nama_kejohanan,
+    ) SELECT sg.group_key,sg.group_status,sg.admin_review_required,p.id,p.match_group_id,lp.jadual_id,p.tarikh,p.masa,p.jenis,p.nama_kejohanan,
     p.tempat,p.jawatan,p.home_team,p.away_team,p.status_pp,p.catatan_pp,p.verified_at,p.created_at,
     p.lantikan_id,p.submitted_by,p.daerah_perlawanan_id,
     p.skor_ht_home,p.skor_ht_away,p.skor_ft_home,p.skor_ft_away,
     p.skor_et_home,p.skor_et_away,p.skor_ps_home,p.skor_ps_away,p.cuaca,
     d.nama AS daerah_perlawanan_nama,
-    u.id AS pengadil_id,u.nama_penuh AS pengadil_nama,u.no_ic AS pengadil_ic,u.jenis_pengadil,
+    u.id AS pengadil_id,u.nama_penuh AS pengadil_nama,u.no_ic AS pengadil_ic,u.jenis_pengadil,b.daerah AS daerah_pengadil,
     sub.nama_penuh AS submitter_name,ver.nama_penuh AS verified_by_name
     ${records} JOIN selected_groups sg ON sg.group_key=${key('p','lp')}
     LEFT JOIN users u ON u.id=p.user_id
+    LEFT JOIN persatuan_bolasepak_daerah b ON b.id=u.persatuan_id
     LEFT JOIN users sub ON sub.id=p.submitted_by
     LEFT JOIN users ver ON ver.id=p.verified_by
     LEFT JOIN districts d ON d.id=p.daerah_perlawanan_id
@@ -137,6 +144,7 @@ async function listMatches(request: Request, env: Env): Promise<Response> {
         skor_et_home: row.skor_et_home,skor_et_away: row.skor_et_away,
         skor_ps_home: row.skor_ps_home,skor_ps_away: row.skor_ps_away,
         cuaca: row.cuaca,is_grouped: groupId !== null,officials: [],
+        admin_review_required: Boolean(row.admin_review_required),
         pertindihan: conflicts.get(key) ?? [],
       };
       groups.set(key, group);
@@ -144,6 +152,7 @@ async function listMatches(request: Request, env: Env): Promise<Response> {
     (group.officials as Record<string, unknown>[]).push({
       id: row.id,user_id: row.pengadil_id,nama: row.pengadil_nama,
       no_ic: row.pengadil_ic,jenis_pengadil: row.jenis_pengadil,jawatan: row.jawatan,
+      daerah: row.daerah_pengadil,
       status_pp: row.status_pp,
     });
   }
@@ -202,15 +211,24 @@ async function changeMatch(request: Request, env: Env, adminId: number, adminNam
   if (request.method === 'POST' && action !== 'revert' && !justification) {
     return json({ error: true, message: 'Justifikasi wajib diisi untuk override admin.' }, 422);
   }
-  const rows = await env.DB.prepare(`SELECT p.id,p.home_team,p.away_team,p.tarikh,p.tempat,p.jenis,p.user_id,p.origin_record_id
-    FROM perlawanan p WHERE ${matchTarget.where} ORDER BY p.id`).bind(matchTarget.value).all<{
-      id: number; home_team: string | null; away_team: string | null; tarikh: string; tempat: string | null;
-      jenis: string | null; user_id: number | null; origin_record_id: number | null;
-    }>();
+  const rows = await env.DB.prepare(`SELECT p.id,p.home_team,p.away_team,p.tarikh,p.masa,p.tempat,p.jenis,p.user_id,
+    p.match_group_id,p.origin_record_id,${adminReview} AS admin_review_required
+    FROM perlawanan p WHERE ${matchTarget.where} ORDER BY p.id`).bind(matchTarget.value)
+    .all<MatchRecord & { jenis: string | null; origin_record_id: number | null; admin_review_required: number }>();
   if (!rows.results.length) return json({ error: true, message: 'Perlawanan tidak dijumpai.' }, 404);
   if (rows.results.some(row => row.origin_record_id !== null)) return json({ error: true,
     message: 'Rekod negeri asal yang diterima telah dikunci. Semak menu Rekod Negeri Asal.' },409);
   const first = rows.results[0];
+  if (first.admin_review_required && matchTarget.where === 'id=?') {
+    return json({ error: true, message: 'Buka perlawanan berkumpulan untuk memproses semua rekod KUP sekali gus.' }, 409);
+  }
+  if (first.admin_review_required && action === 'verify' && request.method === 'POST') {
+    const conflicts = (await findMatchConflicts(env, rows.results)).get(recordKey(first)) ?? [];
+    if (conflicts.length && input.sahkan_pertindihan !== true) {
+      return json({ error: true, pertindihan: conflicts,
+        message: `${conflictSummary(conflicts)} Semak rekod tersebut dan tandakan semakan sebelum mengesahkan.` }, 409);
+    }
+  }
   const description = `${first.home_team ?? ''} vs ${first.away_team ?? ''} (${rows.results.length} rekod) - Justifikasi: ${justification}`;
   if (request.method === 'DELETE') {
     // This is the explicit perlawanan deletion control. Preserve the audit
@@ -227,7 +245,7 @@ async function changeMatch(request: Request, env: Env, adminId: number, adminNam
       ? 'Perlawanan berjaya dipadam.' : `Perlawanan dipadam (${rows.results.length} rekod).` });
   }
   const status = action === 'verify' ? 'Disahkan' : action === 'reject' ? 'Tidak Disahkan' : 'Belum Disahkan';
-  const note = `[Admin Override - ${adminName}] ${action === 'revert'
+  const note = `[${first.admin_review_required ? 'Admin Rentas Daerah' : 'Admin Override'} - ${adminName}] ${action === 'revert'
     ? justification || 'Status dikembalikan untuk semakan semula.' : justification}`;
   const subject = action === 'verify' ? 'Perlawanan Disahkan (Admin)'
     : action === 'reject' ? 'Perlawanan Tidak Disahkan (Admin)' : 'Perlawanan Dikembalikan (Admin)';
@@ -251,8 +269,9 @@ async function changeMatch(request: Request, env: Env, adminId: number, adminNam
   ];
   const results = await env.DB.batch(statements);
   if (results[0].meta.changes < 1) return json({ error: true, message: 'Perlawanan tidak dijumpai.' }, 404);
-  const response = action === 'verify' ? 'Perlawanan berjaya disahkan (Admin Override).'
-    : action === 'reject' ? 'Perlawanan ditolak (Admin Override).' : 'Status perlawanan dikembalikan.';
+  const decisionLabel = first.admin_review_required ? 'Admin' : 'Admin Override';
+  const response = action === 'verify' ? `Perlawanan berjaya disahkan (${decisionLabel}).`
+    : action === 'reject' ? `Perlawanan ditolak (${decisionLabel}).` : 'Status perlawanan dikembalikan.';
   const notified = await notifyOfficials(env, recipients, action as MatchDecision, first, justification);
   return json({ error: false, officials_notified: notified, message: response });
 }

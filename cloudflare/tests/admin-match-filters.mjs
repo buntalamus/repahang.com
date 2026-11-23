@@ -101,7 +101,7 @@ try {
   assert.ok(fixtureRows().every(row=>row.match_group_id===null),'the fixture token is only for the Admin API');
   db.prepare("UPDATE perlawanan SET status_pp='Belum Disahkan' WHERE id=?").run(fixtureRows()[1].id);
   r=await call('year=2033&status=pending');
-  assert.deepEqual(r.body.statistics,{total:1,pending:1,verified:0,rejected:0,doubtful:0});
+  assert.deepEqual(r.body.statistics,{total:1,pending:1,verified:0,rejected:0,admin_pending:0,doubtful:0});
   assert.equal(r.body.matches[0].status_pp,'Belum Disahkan');
   assert.equal(r.body.matches[0].officials.filter(o=>o.status_pp==='Disahkan').length,3);
   assert.equal((await call('year=2033&status=doubtful')).body.matches.length,0,'other KUP in the same fixture are not duplicates');

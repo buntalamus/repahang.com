@@ -63,6 +63,7 @@
     "test:application-window": "node --no-warnings tests/application-window.mjs",
     "test:pp-own-application": "node --no-warnings tests/pp-own-application.mjs",
     "test:match-conflicts": "node --no-warnings tests/match-conflicts.mjs",
+    "test:cross-district-match-review": "node --no-warnings tests/cross-district-match-review.mjs",
     "test:eligibility-lists": "node --no-warnings tests/eligibility-lists.mjs",
     "test:appointment-deadline": "node --no-warnings tests/appointment-deadline.mjs",
     "test:chair-config": "node --no-warnings tests/chair-config.mjs",

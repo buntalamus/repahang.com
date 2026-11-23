@@ -15,7 +15,7 @@ import { LoadingComponent } from '../../../shared/components/loading/loading.com
       <app-loading message="Memuatkan senarai perlawanan..." />
     } @else {
       <!-- Stats -->
-      <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 mb-4">
+      <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 mb-4">
         <div class="bg-white rounded-xl p-4 border border-slate-200">
           <p class="text-2xl font-bold text-slate-900">{{ stats.total || 0 }}</p>
           <p class="text-xs text-slate-500">Jumlah</p>
@@ -23,7 +23,12 @@ import { LoadingComponent } from '../../../shared/components/loading/loading.com
         <button (click)="setFilter('pending')" class="bg-white rounded-xl p-4 border text-left transition"
           [class]="filterStatus === 'pending' ? 'border-amber-400 ring-1 ring-amber-200' : 'border-slate-200 hover:border-amber-300'">
           <p class="text-2xl font-bold text-amber-600">{{ stats.pending || 0 }}</p>
-          <p class="text-xs text-amber-600">Menunggu</p>
+          <p class="text-xs text-amber-600">Menunggu PP Daerah</p>
+        </button>
+        <button (click)="setFilter('admin_review')" class="bg-white rounded-xl p-4 border text-left transition"
+          [class]="filterStatus === 'admin_review' ? 'border-blue-400 ring-1 ring-blue-200' : 'border-slate-200 hover:border-blue-300'">
+          <p class="text-2xl font-bold text-blue-700">{{ stats.admin_pending || 0 }}</p>
+          <p class="text-xs text-blue-700">Menunggu Admin</p>
         </button>
         <button (click)="setFilter('verified')" class="bg-white rounded-xl p-4 border text-left transition"
           [class]="filterStatus === 'verified' ? 'border-green-400 ring-1 ring-green-200' : 'border-slate-200 hover:border-green-300'">
@@ -95,7 +100,7 @@ import { LoadingComponent } from '../../../shared/components/loading/loading.com
                   </td>
                   <td class="px-4 py-3">
                     <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium" [class]="getStatusClass(match.status_pp)">
-                      {{ getStatusLabel(match.status_pp) }}
+                      {{ getStatusLabel(match.status_pp, match.admin_review_required) }}
                     </span>
                     @if (match.pertindihan?.length) {
                       <span class="ml-1 inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-xs font-semibold bg-orange-100 text-orange-800">
@@ -157,7 +162,7 @@ import { LoadingComponent } from '../../../shared/components/loading/loading.com
             </div>
             <div class="flex items-center gap-2 shrink-0">
               <span class="px-2 py-0.5 rounded-full text-xs font-semibold" [class]="getStatusClass(selectedMatch.status_pp)">
-                {{ getStatusLabel(selectedMatch.status_pp) }}
+                {{ getStatusLabel(selectedMatch.status_pp, selectedMatch.admin_review_required) }}
               </span>
               <button (click)="closeModal()" class="text-slate-400 hover:text-slate-600 transition" aria-label="Tutup">
                 <span class="material-icons text-lg">close</span>
@@ -221,6 +226,9 @@ import { LoadingComponent } from '../../../shared/components/loading/loading.com
                       <td class="py-1 text-slate-500 w-1/2">{{ o.jawatan }}</td>
                       <td class="py-1 font-medium text-slate-800">
                         {{ o.nama }}
+                        @if (selectedMatch.admin_review_required && o.daerah) {
+                          <span class="font-normal text-slate-600"> · {{ o.daerah }}</span>
+                        }
                         @if (o.jenis_pengadil) {<span class="text-slate-400 font-normal"> ({{ o.jenis_pengadil }})</span>}
                       </td>
                     </tr>
@@ -235,7 +243,7 @@ import { LoadingComponent } from '../../../shared/components/loading/loading.com
             }
 
             <!-- Doubtful record: other records at the same date and time -->
-            @if (isPending(selectedMatch) && selectedMatch.pertindihan?.length) {
+            @if (!selectedMatch.admin_review_required && isPending(selectedMatch) && selectedMatch.pertindihan?.length) {
               <div class="rounded-lg border border-orange-300 bg-orange-50 p-3 space-y-2" role="alert">
                 <p class="text-xs font-bold text-orange-900 flex items-center gap-1">
                   <span class="material-icons text-sm" aria-hidden="true">warning</span>
@@ -267,7 +275,11 @@ import { LoadingComponent } from '../../../shared/components/loading/loading.com
             }
 
             <!-- Action area -->
-            @if (!selectedMatch.status_pp || selectedMatch.status_pp === 'Belum Disahkan') {
+            @if (selectedMatch.admin_review_required) {
+              <p class="border-t border-slate-100 pt-3 text-sm text-slate-700">
+                Rekod rentas daerah untuk makluman PP Daerah. Admin mengurus pengesahan rekod ini.
+              </p>
+            } @else if (isPending(selectedMatch)) {
               <div class="border-t border-slate-100 pt-3">
                 <textarea [(ngModel)]="actionNotes" rows="2"
                   [placeholder]="selectedMatch.pertindihan?.length ? 'Catatan semakan (wajib untuk mengesahkan)...' : 'Catatan Pegawai Pembangunan (pilihan)...'"
@@ -300,7 +312,7 @@ import { LoadingComponent } from '../../../shared/components/loading/loading.com
             }
 
             <!-- Delete confirm inline -->
-            @if (showDeleteConfirm) {
+            @if (showDeleteConfirm && !selectedMatch.admin_review_required) {
               <div class="flex items-center justify-between gap-3 bg-red-50 rounded-lg px-3 py-2 text-xs">
                 <span class="text-red-700">Padam perlawanan ini? Tidak boleh dibatalkan.</span>
                 <div class="flex gap-2 shrink-0">
@@ -342,7 +354,7 @@ export class PpMatchVerificationComponent implements OnInit {
 
   ngOnInit(): void {
     const status = this.route.snapshot.queryParamMap.get('status');
-    if (status && ['pending','verified','rejected','doubtful'].includes(status)) this.filterStatus = status;
+    if (status && ['pending','verified','rejected','doubtful','admin_review'].includes(status)) this.filterStatus = status;
     this.loadMatches();
   }
 
@@ -436,8 +448,8 @@ export class PpMatchVerificationComponent implements OnInit {
     return 'bg-red-100 text-red-800';
   }
 
-  getStatusLabel(status: string): string {
-    if (!status || status === 'Belum Disahkan') return 'Menunggu';
+  getStatusLabel(status: string, adminReview = false): string {
+    if (!status || status === 'Belum Disahkan') return adminReview ? 'Menunggu Admin' : 'Menunggu';
     return status;
   }
 
@@ -452,7 +464,7 @@ export class PpMatchVerificationComponent implements OnInit {
   }
 
   submitAction(action: 'verify' | 'reject' | 'revert'): void {
-    if (!this.selectedMatch) return;
+    if (!this.selectedMatch || this.selectedMatch.admin_review_required) return;
     this.processing = true;
     const payload: any = { action, notes: this.actionNotes };
     if (action === 'verify' && this.selectedMatch.pertindihan?.length) payload.sahkan_pertindihan = this.conflictReviewed;
@@ -486,7 +498,7 @@ export class PpMatchVerificationComponent implements OnInit {
   }
 
   deleteSelectedMatch(): void {
-    if (!this.selectedMatch) return;
+    if (!this.selectedMatch || this.selectedMatch.admin_review_required) return;
     this.deleting = true;
     const payload: any = {};
     if (this.selectedMatch.is_grouped && this.selectedMatch.match_group_id) {
