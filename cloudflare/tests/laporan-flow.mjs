@@ -5,6 +5,7 @@ const worker=await bundle(`
   export {submitAssessmentRequest} from '../src/report-submission';
   export {assessmentDraft} from '../src/assessment-draft';
   export {chairApprovalLink} from '../src/chair-approval-link';
+  export {printAssessment} from '../src/print-assessment';
   export {chairConfig} from '../src/chair-config';
   export {setEmailSenderForTests} from '../src/php/email';
   export {setTelegramSenderForTests} from '../src/php/telegram';
@@ -141,6 +142,14 @@ try {
   const tokenPost=(body)=>worker.assessmentDraft(new Request('https://refpahang.com/api/penilaian-token.php',{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),env,'token');
   const crew=kupOf(second.jadual_id);
+  const adviceFor=(person)=>({
+    kawalan_nasihat:`Nasihat ${person.jawatan} <ujian>\nBaris kedua`,
+    ...(person.jawatan==='Pengadil' ? {
+      fizikal_nasihat:'Perbaiki kedudukan',
+      kerjasama_nasihat:'0',
+      kerjasama_kelemahan:['Perkara pertama','Perkara kedua'],
+    } : {}),
+  });
   const draft=await (await tokenPost({token:raToken,tahap_kesukaran:'Normal',cuaca:'Cerah',
     pegawai:crew.map((p)=>({lantikan_pengadil_id:p.id,markah:'',prestasi:''}))})).json();
   assert.deepEqual([draft.error,draft.message,draft.pengesahan],[false,'Draf disimpan.',null]);
@@ -148,17 +157,35 @@ try {
     pegawai:crew.map((p)=>({lantikan_pengadil_id:p.id,markah:'',prestasi:''}))})).json();
   assert.equal(missing.message,'Markah untuk semua pegawai perlu diisi.');
   const sentByToken=await (await tokenPost({token:raToken,hantar:true,tahap_kesukaran:'Normal',cuaca:'Cerah',
-    pegawai:crew.map((p)=>({lantikan_pengadil_id:p.id,markah:'7.8',prestasi:'Baik'}))})).json();
+    pegawai:crew.map((p)=>({lantikan_pengadil_id:p.id,markah:'7.8',prestasi:'Baik',...adviceFor(p)}))})).json();
   assert.equal(sentByToken.message,'Laporan berjaya dihantar kepada Pengerusi Pengadil. Admin menerima salinan.');
   const secondReport=sentByToken.id;
   assert.equal(one('SELECT status FROM laporan_penilaian WHERE id=?',secondReport).status,'Dihantar');
   assert.ok(one('SELECT tarikh_hantar FROM laporan_penilaian WHERE id=?',secondReport).tarikh_hantar);
+  const {approval_token:previewToken}=one('SELECT approval_token FROM laporan_pengesahan_pengerusi WHERE laporan_id=?',secondReport);
+  const pendingReview=await chairPage('GET',{token:previewToken});
+  const previewHref=pendingReview.html.match(/href="([^"]+)"[^>]*>Lihat Laporan Penuh/)[1].replaceAll('&amp;','&');
+  const preview=await worker.printAssessment(new Request(previewHref),env);
+  assert.equal(preview.status,200);
+  const draftHtml=await preview.text();
+  const adviceRows=html=>Array.from(html.matchAll(/<td class="advise-box">(.*?)<\/td>/gs),match=>match[1]);
+  for (const person of crew) {
+    const expected=`<strong>Nasihat :</strong> Nasihat ${person.jawatan} &lt;ujian&gt;<br />\nBaris kedua`;
+    assert.equal(adviceRows(draftHtml).filter(row=>row===expected).length,1,person.jawatan);
+  }
+  assert.ok(adviceRows(draftHtml).includes('<strong>Nasihat :</strong> Perbaiki kedudukan'));
+  assert.ok(adviceRows(draftHtml).includes('<strong>Nasihat :</strong> 0'));
+  assert.equal(adviceRows(draftHtml).length,crew.length+2);
+  assert.equal(one('SELECT status FROM laporan_penilaian WHERE id=?',secondReport).status,'Dihantar');
   assert.equal((await put(adminCookie,{action:'sahkan',id:secondReport,override_reason:''})).body.message,
     'Sebab override Admin diperlukan.');
   emails.length=0;telegrams.length=0;
   const overridden=await put(adminCookie,{action:'sahkan',id:secondReport,override_reason:'Pengerusi bercuti',
     catatan_admin:'Disemak Admin'});
   assert.deepEqual(overridden,{status:200,body:{error:false,message:'Override Admin direkodkan dan laporan disahkan.'}});
+  const officialCopy=await worker.printAssessment(new Request(previewHref),env);
+  assert.equal(officialCopy.status,200);
+  assert.deepEqual(adviceRows(await officialCopy.text()),adviceRows(draftHtml));
   const overrideAudit=one(`SELECT details_json FROM laporan_pengesahan_audit WHERE laporan_id=?
     AND event_type='report_admin_override'`,secondReport);
   assert.equal(JSON.parse(overrideAudit.details_json).reason,'Pengerusi bercuti');

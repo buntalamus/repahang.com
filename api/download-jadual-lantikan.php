@@ -404,6 +404,9 @@ $tarikhTamat = $kejohanan['tarikh_akhir'] ? fDate($kejohanan['tarikh_akhir']) : 
         <?= escHtml($tarikhMula) ?> – <?= escHtml($tarikhTamat) ?>
         <?php if ($kejohanan['tempat']): ?>  ·  <?= escHtml($kejohanan['tempat']) ?><?php endif; ?>
       </p>
+      <?php if (!empty($sourceLabel)): ?>
+        <p class="meta"><?= escHtml($sourceLabel) ?></p>
+      <?php endif; ?>
     </div>
     <div class="logo-right">
       <?php if ($logoKananData): ?><img src="<?= $logoKananData ?>" alt="Logo"><?php endif; ?>
