@@ -419,7 +419,7 @@ class Seed:
         karnival = self.tournament("KARNIVAL BOLA SEPAK DEMO B15 DAERAH KUANTAN 2026", "Karnival", "Daerah",
                                    karnival_day, karnival_day + timedelta(days=1), "Selesai", "Stadium Darul Makmur, Kuantan")
         piala_day = today + timedelta(days=28)
-        piala = self.tournament("PIALA DEMO PAHANG 2026", "Piala", "Negeri", piala_day, piala_day + timedelta(days=8),
+        piala = self.tournament(f"PIALA DEMO PAHANG {piala_day.year}", "Piala", "Negeri", piala_day, piala_day + timedelta(days=8),
                                 "Aktif", "Stadium Temerloh")
         links = {}
         for kejohanan, chair in [(liga, self.chairs[0]), (karnival, self.chairs[1]), (piala, self.chairs[0])]:
@@ -547,6 +547,20 @@ class Seed:
             self.match(piala, index + 1, day, ["16:00:00", "20:45:00"][index % 2], home, away, "Stadium Temerloh",
                        "Belum Lantik", "TERBUKA", "Suku Akhir" if index < 4 else ("Separuh Akhir" if index < 6 else "Final"))
         cup_pool = rng.sample([uid for uid in self.by_role["Pengadil"] if self.users[uid]["telegram_chat_id"] is not None], 24)
+        # Cup fixtures can fall in the next registration year. Give fictional
+        # pool members a yearly entry while preserving any pending demo cases.
+        cup_referees = sorted(set(cup_pool + [self.ref_shared, self.pp_ref]))
+        for year in sorted({piala_day.year, (piala_day + timedelta(days=6)).year}):
+            if year <= 2026:
+                continue
+            for uid in cup_referees:
+                if self.users[uid]["jenis_pengadil"] == "Kelas III FAM":
+                    continue
+                has_entry = self.db.execute("""SELECT 1 FROM permohonan
+                    WHERE user_id=? AND tahun_permohonan=? AND jenis_borang='pengadil_berdaftar'""", (uid, year)).fetchone()
+                if not has_entry:
+                    self.application(uid, year, "pengadil_berdaftar", "Approved", "Lengkap",
+                                     submitted=today - timedelta(days=10), admin=self.admin)
         pools[piala].update(cup_pool + [self.ref_shared, self.pp_ref, self.ra_shared, self.pp_ra] + assessors[:3])
         pools[liga].update([self.ref_shared, self.pp_ref, self.ra_shared, self.pp_ra])
         for kejohanan, members in pools.items():

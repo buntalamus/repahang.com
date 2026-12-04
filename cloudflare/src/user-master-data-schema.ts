@@ -228,6 +228,7 @@ declare2|Pengakuan 2|boolean|18
 declare3|Pengakuan 3|boolean|18
 declare4|Pengakuan 4|boolean|18
 declare5|Pengakuan 5|boolean|18
+perakuan_json|Jawapan Perakuan Dalam Talian|text|42
 umur|Umur Dalam Permohonan|number|24
 tarikh_lahir|Tarikh Lahir|date|18
 tempat_lahir|Tempat Lahir|text|32`,

@@ -220,6 +220,13 @@ export class PengadilApplicationComponent implements OnInit {
     const fd = new FormData();
     fd.append('jenis_borang', jenisBorangMap[this.type] || this.type);
     Object.keys(this.form).forEach((k) => { if (this.form[k]) fd.append(k, this.form[k]); });
+    fd.append('declare1', this.declare1 ? '1' : '0');
+    fd.append('declare2', this.declare2 ? '1' : '0');
+    if (this.isAnnualReg) fd.append('declare3', this.declare3 ? '1' : '0');
+    if (this.isBerdaftar) {
+      [this.declareHealth1, this.declareHealth2, this.declareHealth3, this.declareHealth4, this.declareHealth5]
+        .forEach((checked, index) => fd.append(`declareHealth${index + 1}`, checked ? '1' : '0'));
+    }
     if (this.selectedResit)  fd.append('resit',  this.selectedResit);
     if (this.selectedGambar) fd.append('gambar', this.selectedGambar);
 

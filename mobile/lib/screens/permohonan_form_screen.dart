@@ -170,9 +170,10 @@ class _PermohonanFormScreenState extends State<PermohonanFormScreen> {
 
   Future<void> _submit() async {
     FocusScope.of(context).unfocus();
+    final photo = _gambar;
     final problem = validateSections(_sections, _values) ??
         (_resit == null ? (form.fam ? 'Sila muat naik resit bayaran FAM.' : 'Sila muat naik resit bayaran.') : null) ??
-        (form.annual && _gambar == null ? 'Sila muat naik gambar profil.' : null) ??
+        (form.annual && photo == null ? 'Sila muat naik gambar profil.' : null) ??
         (form.referee && _health.contains(false) ? 'Sila tandakan semua perakuan kesihatan.' : null) ??
         (!_declare[0] || !_declare[1] || (form.annual && !_declare[2]) ? 'Sila tandakan semua perakuan.' : null);
     if (problem != null) {
@@ -184,13 +185,21 @@ class _PermohonanFormScreenState extends State<PermohonanFormScreen> {
     if (!ok || !mounted) return;
     setState(() => _busy = true);
     try {
+      const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
+      final isPng = photo != null && photo.length >= pngSignature.length &&
+          listEquals(photo.sublist(0, pngSignature.length), pngSignature);
       final result = await Api.instance.postForm('/api/pengadil-application.php', {
         'jenis_borang': form.jenis,
         for (final key in ['nama_waris', 'hubungan_waris', 'telefon_waris', if (form.annual) 'saiz_baju'])
           key: '${_values[key] ?? ''}'.trim(),
+        for (var i = 0; i < (form.annual ? _declare.length : 2); i++)
+          'declare${i + 1}': _declare[i] ? '1' : '0',
+        if (form.referee)
+          for (var i = 0; i < _health.length; i++)
+            'declareHealth${i + 1}': _health[i] ? '1' : '0',
       }, files: {
         'resit': (_resit!.$1, _resit!.$2),
-        if (form.annual) 'gambar': (_gambar!, 'gambar.jpg'),
+        if (form.annual && photo != null) 'gambar': (photo, isPng ? 'gambar.png' : 'gambar.jpg'),
       });
       if (!mounted) return;
       showToast(context, text(result['message'], 'Permohonan berjaya dihantar.'));

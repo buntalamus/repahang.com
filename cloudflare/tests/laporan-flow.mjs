@@ -7,6 +7,7 @@ const worker=await bundle(`
   export {chairApprovalLink} from '../src/chair-approval-link';
   export {printAssessment} from '../src/print-assessment';
   export {chairConfig} from '../src/chair-config';
+  export {refereeAssessments,districtAssessments} from '../src/assessments';
   export {setEmailSenderForTests} from '../src/php/email';
   export {setTelegramSenderForTests} from '../src/php/telegram';
 `);
@@ -44,7 +45,8 @@ try {
     ORDER BY ra_user.role='Admin',ra.id LIMIT 2`).all();
   assert.equal(candidates.length,2,'two RA appointments with a configured chair');
   assert.notEqual(candidates[0].role,'Admin','the session RA must not be an Admin');
-  const kupOf=(jadualId)=>db.prepare(`SELECT lp.id,lp.jawatan,COALESCE(u.nama_penuh,pl.nama,'Pegawai') AS nama
+  const kupOf=(jadualId)=>db.prepare(`SELECT lp.id,lp.jawatan,u.id AS user_id,u.persatuan_id,u.role,
+    COALESCE(u.nama_penuh,pl.nama,'Pegawai') AS nama
     FROM lantikan_pengadil lp LEFT JOIN users u ON u.id=lp.pengadil_id LEFT JOIN pengadil_luar pl ON pl.id=lp.pengadil_luar_id
     WHERE lp.jadual_id=? AND lp.status='Diterima' AND lp.jawatan IN
       ('Pengadil','Penolong Pengadil 1','Penolong Pengadil 2','Pegawai ke4')`).all(jadualId);
@@ -54,6 +56,8 @@ try {
   const reportId=Number(db.prepare(`INSERT INTO laporan_penilaian (jadual_id,lantikan_id,penilai_id,status,
       created_at,updated_at) VALUES (?,?,?,'Draf',datetime('now'),datetime('now'))`)
     .run(first.jadual_id,first.id,first.pengadil_id).lastInsertRowid);
+  db.prepare(`UPDATE laporan_penilaian SET cuaca='Hujan',skor_ht_home=0,skor_ht_away=1,
+    skor_ft_home=2,skor_ft_away=0,skor_et_home=1,skor_et_away=2,skor_ps_home=4,skor_ps_away=3 WHERE id=?`).run(reportId);
   for (const person of kupOf(first.jadual_id)) db.prepare(`INSERT INTO laporan_penilaian_pegawai
     (laporan_id,lantikan_pengadil_id,jawatan,nama_pengadil,markah,kawalan_kekuatan)
     VALUES (?,?,?,?,'8.4','["Tegas"]')`).run(reportId,person.id,person.jawatan,person.nama);
@@ -108,6 +112,25 @@ try {
   assert.match(confirmed.html,/Baik<br \/>\nTeruskan/);
   assert.equal(one('SELECT status FROM laporan_penilaian WHERE id=?',reportId).status,'Disahkan');
   assert.equal(one('SELECT status FROM jadual_perlawanan WHERE id=?',first.jadual_id).status,'Selesai');
+  const official=kupOf(first.jadual_id).find(person=>person.role==='Pengadil');
+  const assessments=async(handler,path,userId,id)=>{
+    const cookie=await sessionCookie(db,userId);
+    const response=await handler(new Request(`https://refpahang.com/api/${path}${id ? `?id=${id}` : ''}`,{
+      headers:{Cookie:cookie},
+    }),env);
+    assert.equal(response.status,200);
+    return response.json();
+  };
+  const {data:kupReport}=await assessments(worker.refereeAssessments,'pengadil-penilaian.php',official.user_id,reportId);
+  assert.deepEqual([kupReport.skor_home,kupReport.skor_away,kupReport.skor_ps_home,kupReport.skor_ps_away],[3,3,4,3]);
+  assert.equal(kupReport.cuaca,'Hujan');
+  assert.equal(kupReport.label_catatan_pengesahan,'Catatan Pengerusi');
+  assert.equal(kupReport.catatan_pengesahan,'Baik\nTeruskan');
+  const districtOfficial=kupOf(first.jadual_id).find(person=>person.persatuan_id && ['Pengadil','Penilai'].includes(person.role));
+  const district=one("SELECT id FROM users WHERE role='PP Daerah' AND persatuan_id=? AND aktif=1",districtOfficial.persatuan_id);
+  const {data:districtReports}=await assessments(worker.districtAssessments,'pp-penilaian.php',district.id);
+  const districtReport=districtReports.find(report=>report.id===reportId);
+  assert.deepEqual([districtReport.skor_home,districtReport.skor_away,districtReport.skor_ps_home,districtReport.skor_ps_away],[3,3,4,3]);
   const kupMail=emails.find((mail)=>mail.subject.startsWith('Laporan Penilaian — '));
   assert.match(kupMail.subject,/ vs .+ — \d{2} (Jan|Feb|Mac|Apr|Mei|Jun|Jul|Ogo|Sep|Okt|Nov|Dis) \d{4}$/);
   assert.ok(kupMail.html.includes('Catatan Pengerusi Pengadil'));
@@ -157,6 +180,7 @@ try {
     pegawai:crew.map((p)=>({lantikan_pengadil_id:p.id,markah:'',prestasi:''}))})).json();
   assert.equal(missing.message,'Markah untuk semua pegawai perlu diisi.');
   const sentByToken=await (await tokenPost({token:raToken,hantar:true,tahap_kesukaran:'Normal',cuaca:'Cerah',
+    skor_ht_home:0,skor_ft_home:2,
     pegawai:crew.map((p)=>({lantikan_pengadil_id:p.id,markah:'7.8',prestasi:'Baik',...adviceFor(p)}))})).json();
   assert.equal(sentByToken.message,'Laporan berjaya dihantar kepada Pengerusi Pengadil. Admin menerima salinan.');
   const secondReport=sentByToken.id;
@@ -168,6 +192,7 @@ try {
   const preview=await worker.printAssessment(new Request(previewHref),env);
   assert.equal(preview.status,200);
   const draftHtml=await preview.text();
+  assert.match(draftHtml,/<td[^>]*>2<\/td><td[^>]*>Keputusan Akhir<\/td><td[^>]*>-<\/td>/);
   const adviceRows=html=>Array.from(html.matchAll(/<td class="advise-box">(.*?)<\/td>/gs),match=>match[1]);
   for (const person of crew) {
     const expected=`<strong>Nasihat :</strong> Nasihat ${person.jawatan} &lt;ujian&gt;<br />\nBaris kedua`;

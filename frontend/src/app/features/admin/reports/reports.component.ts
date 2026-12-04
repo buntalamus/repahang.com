@@ -176,7 +176,10 @@ export class AdminReportsComponent implements OnInit {
     return [app.alamat, app.poskod, app.bandar, app.negeri].filter(Boolean).join(', ') || '-';
   }
 
-  downloadForm(id: number): void {
-    window.open(`${environment.apiUrl}/download-borang-pendaftaran.php?id=${id}`, '_blank');
+  downloadForm(app: any): void {
+    const category = app.application_category || app.jenis_borang;
+    const type = category === 'ujian_kelas1_fam' ? 'ujian_kelas1' : category;
+    const params = new URLSearchParams({ type, application_id: String(app.permohonan_id || app.id) });
+    window.open(`${environment.apiUrl}/download-borang-pendaftaran.php?${params}`, '_blank');
   }
 }

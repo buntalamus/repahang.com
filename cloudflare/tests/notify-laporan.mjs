@@ -1,6 +1,6 @@
 // Chair (Pengerusi) assignment, tournament and pool notices.
 import assert from 'node:assert/strict';
-import {bundle,openDatabase,sessionCookie} from './_harness.mjs';
+import {bundle,openDatabase,seedAnnualAppointmentRegistration,sessionCookie} from './_harness.mjs';
 
 const worker=await bundle(`
   export {chairConfig} from '../src/chair-config';
@@ -113,13 +113,15 @@ try {
   const adminUser={id:admin.id,role:'Admin'};
   const appoint=(body)=>worker.lantikanWrite(new Request('https://refpahang.com/api/lantikan.php',{method:'POST',
     headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),env,adminUser).then((x)=>x.json());
-  await appoint({jadual_id:match,pengadil_id:officials[0].id,jawatan:'Pengadil'});
-  await appoint({jadual_id:match,pengadil_id:officials[1].id,jawatan:'Penolong Pengadil 1'});
   const extra=one(`SELECT u.id FROM users u WHERE u.role='Pengadil' AND u.aktif=1 AND u.telegram_chat_id IS NOT NULL
     AND COALESCE(u.jenis_pengadil,'')<>'Penilai Pengadil' AND u.id NOT IN (?,?,?) ORDER BY u.id LIMIT 1`,
   officials[0].id,officials[1].id,officials[2].id);
   db.prepare("INSERT INTO pool_pengadil(kejohanan_id,pengadil_id,created_at) VALUES(?,?,datetime('now'))").run(tournamentId,extra.id);
-  await appoint({jadual_id:match,pengadil_id:extra.id,jawatan:'Penolong Pengadil 2'});
+  for (const [id,role] of [[officials[0].id,'Pengadil'],[officials[1].id,'Penolong Pengadil 1'],[extra.id,'Penolong Pengadil 2']]) {
+    seedAnnualAppointmentRegistration(db,id,2099);
+    const assigned=await appoint({jadual_id:match,pengadil_id:id,jawatan:role});
+    assert.equal(assigned.error,false,assigned.message);
+  }
   assert.equal((await appoint({action:'notify',jadual_id:match})).error,false);
   await worker.processNotificationOutbox(env,50);
   reset();

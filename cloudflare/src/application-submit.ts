@@ -52,6 +52,21 @@ function field(form: FormData, key: string): string {
   const value = form.get(key);
   return typeof value === 'string' ? value.trim() : '';
 }
+
+function applicationDeclarations(form: FormData, type: FormType): Record<string, 0 | 1> {
+  const keys = ['declare1', 'declare2'];
+  if (annual.has(type)) keys.push('declare3');
+  if (type === 'pengadil_berdaftar') {
+    keys.push('declareHealth1', 'declareHealth2', 'declareHealth3', 'declareHealth4', 'declareHealth5');
+  }
+  const declarations: Record<string, 0 | 1> = {};
+  for (const key of keys) {
+    const value = field(form, key);
+    if (value === '1' || value === '0') declarations[key] = value === '1' ? 1 : 0;
+  }
+  return declarations;
+}
+
 /** A numeric Admin setting; blank or non-numeric values are NaN, never 0. */
 function settingNumber(value: string | undefined): number {
   return value === undefined || value.trim() === '' ? NaN : Number(value);
@@ -261,6 +276,7 @@ export async function submitRefereeApplication(request: Request, env: Env): Prom
       await env.MEDIA.put(pictureKey, pictureInfo.bytes, {httpMetadata: {contentType: pictureInfo.mime}});
       uploaded.push(pictureKey);
     }
+    const declarations = applicationDeclarations(input, type);
     const columns = [
       'user_id','district_id','persatuan_id','tahun_permohonan','jenis_borang',
       'nama_penuh','no_kp','emel','no_telefon','jantina','jenis_pengadil',
@@ -268,7 +284,8 @@ export async function submitRefereeApplication(request: Request, env: Env): Prom
       'nama_majikan','alamat_majikan1','alamat_majikan2','poskod_majikan',
       'daerah_majikan','negeri_majikan','nama_waris','hubungan_waris','telefon_waris',
       'url_resit','url_gambar_profil','saiz_baju','payment_amount','mohon_r1',
-      'mohon_ujian_kecergasan','status','status_workflow','tarikh_hantar',
+      'mohon_ujian_kecergasan','declare1','declare2','declare3','perakuan_json',
+      'status','status_workflow','tarikh_hantar',
     ];
     const fromProfile = (key: string) => profileValue(profile, key);
     const values: Array<string | number | null> = [
@@ -286,6 +303,8 @@ export async function submitRefereeApplication(request: Request, env: Env): Prom
       pictureKey ? `/uploads/${pictureKey}` : null, shirt || null,
       fee.toFixed(2), annual.has(type) ? 1 : 0,
       type === 'pengadil_berdaftar' ? 1 : 0,
+      declarations.declare1 ?? 0, declarations.declare2 ?? 0, declarations.declare3 ?? 0,
+      Object.keys(declarations).length ? JSON.stringify(declarations) : null,
       'Pending', initialWorkflow,
     ];
     const insert = env.DB.prepare(`INSERT INTO permohonan(${columns.join(',')})

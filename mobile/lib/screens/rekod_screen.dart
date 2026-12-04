@@ -207,12 +207,16 @@ class _AssessmentList extends StatelessWidget {
             (Icons.thumb_up_alt_outlined, 'Kekuatan', mine['${prefix}_kekuatan']),
             (Icons.trending_down_rounded, 'Kelemahan', mine['${prefix}_kelemahan']),
             (Icons.lightbulb_outline, 'Nasihat', mine['${prefix}_nasihat']),
-          ].where((r) => text(r.$3, '').isNotEmpty).toList();
+          ].map((row) {
+            final raw = row.$3;
+            final value = raw is List ? raw.map((item) => text(item, '')).where((item) => item.isNotEmpty).join('\n') : text(raw, '');
+            return (row.$1, row.$2, value);
+          }).where((row) => row.$3.isNotEmpty).toList();
           if (rows.isEmpty) return const SizedBox.shrink();
           return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const SizedBox(height: 12),
             Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-            for (final (icon, label, value) in rows) DetailRow(icon, label, text(value)),
+            for (final (icon, label, value) in rows) DetailRow(icon, label, value),
           ]);
         }
 
@@ -237,6 +241,12 @@ class _AssessmentList extends StatelessWidget {
             ),
           ]),
           const SizedBox(height: 8),
+          if (d['skor_home'] != null || d['skor_away'] != null)
+            DetailRow(Icons.sports_score_rounded, 'Keputusan akhir', "${text(d['skor_home'])} - ${text(d['skor_away'])}"),
+          if (d['skor_ps_home'] != null || d['skor_ps_away'] != null)
+            DetailRow(Icons.sports_soccer, 'Penalti', "${text(d['skor_ps_home'])} - ${text(d['skor_ps_away'])}"),
+          if (text(d['cuaca'], '').isNotEmpty)
+            DetailRow(Icons.wb_cloudy_outlined, 'Cuaca', text(d['cuaca'])),
           DetailRow(Icons.person_outline, 'Penilai', text(d['nama_penilai'])),
           DetailRow(Icons.speed_rounded, 'Tahap kesukaran', text(d['tahap_kesukaran'])),
           section('Kawalan perlawanan', 'kawalan'),
@@ -248,6 +258,8 @@ class _AssessmentList extends StatelessWidget {
             const SizedBox(height: 6),
             Text(text(d['ulasan_keseluruhan']), style: const TextStyle(fontSize: 14, height: 1.5)),
           ],
+          if (text(d['catatan_pengesahan'], '').isNotEmpty)
+            DetailRow(Icons.notes_rounded, text(d['label_catatan_pengesahan']), text(d['catatan_pengesahan'])),
           const SizedBox(height: 16),
           OutlinedButton.icon(
             onPressed: () => openReportPdf(context, report['id']),

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {bundle,openDatabase,sessionCookie} from './_harness.mjs';
+import {bundle,openDatabase,seedAnnualAppointmentRegistration,sessionCookie} from './_harness.mjs';
 
 const worker=await bundle(`
   export {lantikanWrite} from '../src/lantikan-write';
@@ -43,9 +43,10 @@ try {
       AND trim(COALESCE(u.email,''))<>'' AND u.telegram_chat_id IS NOT NULL ORDER BY u.id`).all(tournament);
   const kup=pool.filter((row)=>row.jenis_pengadil!=='Penilai Pengadil');
   const ra=pool.find((row)=>row.jenis_pengadil==='Penilai Pengadil');
+  for (const official of kup.slice(0,4)) seedAnnualAppointmentRegistration(db,official.id,2099);
   const match=Number(db.prepare(`INSERT INTO jadual_perlawanan (kejohanan_id,no_perlawanan,tarikh,masa,
       pasukan_home,pasukan_away,tempat,status,created_at,updated_at)
-    VALUES (?,'R01','2026-12-03','11:07:00','Home FC','Away FC','Stadium','Belum Lantik',
+    VALUES (?,'R01','2099-12-03','11:07:00','Home FC','Away FC','Stadium','Belum Lantik',
       '2026-10-01 10:00:00','2026-10-01 10:00:00')`).run(tournament).lastInsertRowid);
   const roles=['Pengadil','Penolong Pengadil 1','Penolong Pengadil 2'];
   for (const [index,role] of roles.entries()) {
@@ -92,7 +93,7 @@ try {
   assert.equal(rowOf('Pengadil').status,'Belum Jawab');
   const done=await link('POST',{token:head.email_token,action:'accept'});
   assert.match(done.html,/Tugasan Diterima/);
-  assert.match(done.html,/03 Dec 2026/);
+  assert.match(done.html,/03 Dec 2099/);
   assert.equal(rowOf('Pengadil').status,'Diterima');
   const linkAudit=one("SELECT * FROM lantikan_audit_log WHERE lantikan_id=? ORDER BY id DESC",head.id);
   assert.equal(linkAudit.channel,'email_link');
@@ -129,7 +130,7 @@ try {
   // An expired window: GET explains, POST auto-rejects like PHP.
   const late=Number(db.prepare(`INSERT INTO jadual_perlawanan (kejohanan_id,no_perlawanan,tarikh,masa,
       pasukan_home,pasukan_away,tempat,status,created_at,updated_at)
-    VALUES (?,'R02','2026-12-04','12:07:00','A','B','C','Belum Lantik','2026-10-01 10:00:00','2026-10-01 10:00:00')`)
+    VALUES (?,'R02','2099-12-04','12:07:00','A','B','C','Belum Lantik','2026-10-01 10:00:00','2026-10-01 10:00:00')`)
     .run(tournament).lastInsertRowid);
   await adminCall({jadual_id:late,pengadil_id:kup[3].id,jawatan:'Pengadil'});
   db.prepare("UPDATE jadual_perlawanan SET tarikh=date('now','+8 hours','+2 hours'),masa=time('now','+8 hours','+2 hours') WHERE id=?").run(late);

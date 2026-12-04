@@ -1,3 +1,4 @@
+import { APPLICATION_CATEGORY_SQL } from './application-category';
 import { currentUser, json } from './auth';
 import {originalPdf} from './original-templates';
 import type { SessionUser } from './auth';
@@ -65,6 +66,7 @@ async function application(env: Env, user: SessionUser, type: FormType, id: numb
   const typeCondition = isWritten ? (type === 'ujian_kelas1' ? "p.jenis_permohonan='kelas1'" : '1=1')
     : currentClassOne ? "p.jenis_borang='ujian_kelas1_fam'"
     : type === 'ujian_kecergasan' ? "p.jenis_permohonan='ujian_kecergasan' AND p.workflow_status='Approved'"
+    : id && (type === 'penilai_berdaftar' || type === 'kelas3_fam') ? `(${APPLICATION_CATEGORY_SQL})='${type}'`
     : `p.jenis_borang='${type}'`;
   const approved = isWritten || type === 'pengadil_futsal' ? "AND lower(p.status)='approved'" : '';
   // Imported annual applications commonly store the district in persatuan_id

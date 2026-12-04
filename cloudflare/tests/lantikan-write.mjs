@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {bundle,openDatabase} from './_harness.mjs';
+import {bundle,openDatabase,seedAnnualAppointmentRegistration} from './_harness.mjs';
 
 const worker=await bundle(`
   export {lantikanWrite} from '../src/lantikan-write';
@@ -47,7 +47,8 @@ try {
     (kejohanan_id,no_perlawanan,tarikh,masa,pasukan_home,pasukan_away,logo_home,tempat,status,created_at,updated_at)
     VALUES (?,?,?,?,'Home FC','Away FC','/uploads/logos/home.png','Stadium Ujian','Belum Lantik',
       '2026-10-01 10:00:00','2026-10-01 10:00:00')`).run(tournament,no,tarikh,masa,).lastInsertRowid);
-  const future=insertMatch('2026-12-01','09:13:00','U01');
+  for (const official of kup) seedAnnualAppointmentRegistration(db,official.id,2099);
+  const future=insertMatch('2099-12-01','09:13:00','U01');
   const past=insertMatch('2026-09-01','08:17:00','U02');
 
   assert.equal((await call({jadual_id:future,pengadil_id:kup[0].id,jawatan:'Pengadil'})).status,503);
@@ -90,7 +91,7 @@ try {
   db.prepare("UPDATE lantikan_pengadil SET status='Belum Jawab' WHERE id=?").run(r1.id);
 
   // Same time slot conflict.
-  const twin=insertMatch('2026-12-01','09:13:00','U03');
+  const twin=insertMatch('2099-12-01','09:13:00','U03');
   assert.equal((await read(await call({jadual_id:twin,pengadil_id:kup[0].id,jawatan:'Pengadil'}))).body.message,
     'Pegawai ini sudah dilantik sebagai Pengadil pada tarikh dan masa yang sama.');
 
@@ -124,7 +125,7 @@ try {
   assert.equal(one('SELECT status FROM jadual_perlawanan WHERE id=?',future).status,'Disahkan');
   const firstEmail=emails.find((mail)=>mail.to===kup[0].email);
   assert.equal(firstEmail.type,'lantikan');
-  assert.match(firstEmail.subject,/^Lantikan Perlawanan: .+ \(No: PU01\) — Home FC vs Away FC — 01 Dec 2026$/);
+  assert.match(firstEmail.subject,/^Lantikan Perlawanan: .+ \(No: PU01\) — Home FC vs Away FC — 01 Dec 2099$/);
   assert.ok(firstEmail.html.includes(`token=${rows[0].email_token}&amp;action=accept`));
   assert.ok(firstEmail.html.includes('src="cid:logo_home"'));
   assert.equal(firstEmail.images[0].cid,'logo_home');
@@ -151,7 +152,7 @@ try {
   const portal=one("SELECT * FROM notifications WHERE user_id=? AND type='Lantikan' ORDER BY id DESC",kup[0].id);
   assert.deepEqual([portal.is_read,portal.email_sent],[0,0]);
   assert.equal(portal.message,
-    `Anda telah dilantik sebagai Pengadil untuk perlawanan Home FC lwn Away FC (${one('SELECT nama FROM kejohanan WHERE id=?',tournament).nama}) pada 01 Dec 2026. Sila semak menu Tugasan untuk terima atau tolak.`);
+    `Anda telah dilantik sebagai Pengadil untuk perlawanan Home FC lwn Away FC (${one('SELECT nama FROM kejohanan WHERE id=?',tournament).nama}) pada 01 Dec 2099. Sila semak menu Tugasan untuk terima atau tolak.`);
 
   // Re-send keeps tokens and reports the renotify count.
   const tokens=rows.map((row)=>row.email_token);
@@ -256,7 +257,7 @@ try {
   assert.equal(crewNotices[0].text.includes('Penilai Pengadil'),true);
 
   // Auto-reject: an expired answer window before kickoff, as on every PHP view.
-  const lazy=insertMatch('2026-12-02','10:21:00','U04');
+  const lazy=insertMatch('2099-12-02','10:21:00','U04');
   await call({jadual_id:lazy,pengadil_id:kup[0].id,jawatan:'Pengadil'});
   const lazyRow=one('SELECT id FROM lantikan_pengadil WHERE jadual_id=?',lazy);
   db.prepare("UPDATE jadual_perlawanan SET tarikh=date('now','+8 hours','+2 hours'),masa=time('now','+8 hours','+2 hours') WHERE id=?").run(lazy);

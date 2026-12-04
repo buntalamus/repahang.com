@@ -1,6 +1,16 @@
 [
   {
     "release_version": "1.4.0+8",
+    "patch": 15,
+    "date": "2026-12-04",
+    "changes": [
+      "Butiran Penilaian Saya memaparkan keputusan akhir, penalti, cuaca dan catatan Pengerusi selepas laporan disahkan.",
+      "Perakuan pemohon dan perakuan kesihatan disimpan bersama borang yang dihantar.",
+      "Gambar profil PNG kini boleh dihantar bersama permohonan tahunan."
+    ]
+  },
+  {
+    "release_version": "1.4.0+8",
     "patch": 14,
     "date": "2026-11-23",
     "changes": [

@@ -70,7 +70,7 @@ try {
 
   // Admin staffs an upcoming cup match from the pool and notifies the crew.
   const cup=one(`SELECT jp.id,jp.kejohanan_id FROM jadual_perlawanan jp JOIN kejohanan k ON k.id=jp.kejohanan_id
-    WHERE k.nama='PIALA DEMO PAHANG 2026' ORDER BY jp.id LIMIT 1`);
+    WHERE k.nama LIKE 'PIALA DEMO PAHANG %' ORDER BY jp.tarikh,jp.id LIMIT 1`);
   const pool=db.prepare(`SELECT u.id,u.jenis_pengadil FROM pool_pengadil p JOIN users u ON u.id=p.pengadil_id
     WHERE p.kejohanan_id=? AND u.role='Pengadil' ORDER BY u.id`).all(cup.kejohanan_id);
   const ra=one(`SELECT u.id FROM pool_pengadil p JOIN users u ON u.id=p.pengadil_id

@@ -1,13 +1,15 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
+import type { Subscription } from 'rxjs';
 import { ApiService } from '../../../core/services/api.service';
 import { ToastService } from '../../../core/services/toast.service';
 import { LoadingComponent } from '../../../shared/components/loading/loading.component';
 import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
 import { environment } from '../../../../environments/environment';
 import { FamClassOneExportComponent } from './fam-class-one-export.component';
+import type { ShirtSizeApplication } from './shirt-size-workbook';
 
 @Component({
   selector: 'app-admin-applications',
@@ -36,6 +38,8 @@ export class AdminApplicationsComponent implements OnInit {
   currentPage = 1;
   pageSize = 10;
   group = 'pengadil';
+  readonly exportingShirtSizes = signal(false);
+  private applicationsRequest?: Subscription;
 
   // Expand row
   expandedId: number | null = null;
@@ -106,15 +110,20 @@ export class AdminApplicationsComponent implements OnInit {
   }
 
   loadApplications(): void {
+    this.applicationsRequest?.unsubscribe();
     this.loading = true;
-    this.api.get<any>('admin-applications.php', {
+    this.applications = [];
+    this.updateStats();
+    this.applyFilter();
+    const year = this.yearFilter;
+    this.applicationsRequest = this.api.get<any>('admin-applications.php', {
       type: this.activeTab,
       status: 'all',
-      year: this.yearFilter,
+      year,
     }).subscribe({
       next: (res) => {
         this.applications = (res.data || res.applications || []).filter((a: any) =>
-          String(a.tahun_permohonan) === this.yearFilter);
+          String(a.tahun_permohonan) === year);
         this.updateStats();
         this.applyFilter();
         this.loading = false;
@@ -523,5 +532,47 @@ export class AdminApplicationsComponent implements OnInit {
 
   downloadExcel(): void {
     window.open(`${environment.apiUrl}/download-referees-excel.php?type=${this.activeTab}&year=${this.yearFilter}`, '_blank');
+  }
+
+  async downloadShirtSizes(): Promise<void> {
+    if (this.loading || this.exportingShirtSizes()) return;
+    const tab = this.allTabs.find(item => item.key === this.activeTab);
+    if (!tab) return;
+    const year = this.yearFilter;
+    const applications: ShirtSizeApplication[] = this.filtered
+      .filter(app => String(app.tahun_permohonan) === year)
+      .map(app => ({
+        id: Number(app.id),
+        name: String(app.nama_penuh ?? ''),
+        district: String(app.district_nama || app.daerah || ''),
+        size: String(app.saiz_baju ?? ''),
+        status: this.applicationStatusLabel(app),
+        type: String(app.jenis_permohonan ?? tab.label),
+      }));
+    if (!applications.length) return;
+
+    this.exportingShirtSizes.set(true);
+    try {
+      const { buildShirtSizeWorkbook } = await import('./shirt-size-workbook');
+      const workbook = buildShirtSizeWorkbook(applications, year, tab.label);
+      const buffer = await workbook.xlsx.writeBuffer();
+      const blob = new Blob([Uint8Array.from(new Uint8Array(buffer))], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      const url = URL.createObjectURL(blob);
+      try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `Senarai_Saiz_Baju_${tab.label.replaceAll(' ', '_')}_${year}.xlsx`;
+        link.click();
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      }
+      this.toast.success(`Senarai saiz baju bagi ${applications.length} permohonan tahun ${year} telah dimuat turun.`);
+    } catch {
+      this.toast.error('Fail saiz baju tidak dapat dijana. Sila cuba semula.');
+    } finally {
+      this.exportingShirtSizes.set(false);
+    }
   }
 }

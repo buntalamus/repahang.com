@@ -350,6 +350,8 @@ $skorPSAway = $report['skor_ps_away'] !== null ? (int)$report['skor_ps_away'] : 
 // Calculate final result
 if ($skorHTHome !== '-' && $skor2H !== '-') {
     $skorHome = $skorHTHome + $skor2H + ($skorETHome !== '-' ? $skorETHome : 0);
+}
+if ($skorHTAway !== '-' && $skor2A !== '-') {
     $skorAway = $skorHTAway + $skor2A + ($skorETAway !== '-' ? $skorETAway : 0);
 }
 

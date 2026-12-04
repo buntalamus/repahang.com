@@ -16,10 +16,11 @@ const w=await bundle(`
  export {setEmailSenderForTests} from '../src/php/email';
  export {setTelegramSenderForTests} from '../src/php/telegram';
 `);
-const {db,DB,hooks,close}=openDatabase(['0009_mysql_on_update_triggers','0010_worker_write_guards','0020_match_team_regions','0022_district_appointments']);
+const {db,DB,hooks,close}=openDatabase(['0009_mysql_on_update_triggers','0010_worker_write_guards','0020_match_team_regions',
+ '0022_district_appointments','0031_district_copies_rejections_only']);
 const env={DB,BASE_URL:'https://refpahang.com',STAGING_AUTH_ENABLED:'1',STAGING_WRITES_ENABLED:'1',APPOINTMENT_DELIVERY_ENABLED:'1',MEDIA:{get:async()=>null}};
-const emails=[];let failRecipient='';
-w.setEmailSenderForTests(async(to,subject,html)=>{emails.push({to,subject,html});return to!==failRecipient;});
+const emails=[];
+w.setEmailSenderForTests(async(to,subject,html)=>{emails.push({to,subject,html});return true;});
 w.setTelegramSenderForTests(async()=>true);
 const one=(sql,...values)=>db.prepare(sql).get(...values);
 const n=(sql,...values)=>Number(Object.values(one(sql,...values))[0]);
@@ -113,24 +114,30 @@ try {
  assert.ok(html.includes(replacementName),'PP print includes Admin replacement');
  // A real referee response also queues copies via the same transactional audit trigger.
  const ar1=one("SELECT id FROM lantikan_pengadil WHERE jadual_id=? AND jawatan='Penolong Pengadil 1'",mid).id;
+ assert.equal(n('SELECT COUNT(*) FROM worker_district_appointment_mail'),0,'routine and Admin actions send no district copy');
  cookies.responding=await sessionCookie(db,officials[1].id);
  r=await call('appointmentReply','lantikan-jawab.php','POST',{lantikan_id:ar1,action:'reject',komen:'QA tidak lapang'},'responding');assert.equal(r.status,200,JSON.stringify(r));
  const responseEvent=one("SELECT id FROM lantikan_audit_log WHERE lantikan_id=? AND event_type='appointment_response' ORDER BY id DESC LIMIT 1",ar1).id;
  assert.ok(n('SELECT COUNT(*) FROM worker_district_appointment_mail WHERE audit_id=?',responseEvent)>0);
- const expected=db.prepare("SELECT DISTINCT lower(trim(email)) email FROM users WHERE aktif=1 AND (role='Admin' OR (role='PP Daerah' AND COALESCE(NULLIF(persatuan_id,0),district_id)=?)) AND trim(COALESCE(email,''))<>''").all(pp.district).map(x=>x.email).sort();
+ const expected=db.prepare("SELECT DISTINCT lower(trim(email)) email FROM users WHERE aktif=1 AND role='PP Daerah' AND COALESCE(NULLIF(persatuan_id,0),district_id)=? AND trim(COALESCE(email,''))<>''").all(pp.district).map(x=>x.email).sort();
  const received=db.prepare('SELECT DISTINCT recipient_email FROM worker_district_appointment_mail').all().map(x=>x.recipient_email).sort();assert.deepEqual(received,expected);
  assert.ok(!received.includes(one('SELECT lower(trim(email)) email FROM users WHERE id=?',other.id).email));
  db.prepare("UPDATE jadual_perlawanan SET pasukan_home='NAMA DITUKAR SELEPAS PERISTIWA' WHERE id=?").run(mid);
  const totalCopies=n('SELECT COUNT(*) FROM worker_district_appointment_mail');
- assert.ok(totalCopies>=expected.length*8);
+ assert.equal(totalCopies,expected.length);
  const pendingRows=db.prepare('SELECT id,recipient_email FROM worker_district_appointment_mail ORDER BY id').all();
  // Only one first delivery fails; the other copies succeed and cannot be repeated.
  const failedId=pendingRows[0].id;let shouldFail=true;
+ db.prepare('UPDATE users SET telegram_chat_id=NULL WHERE id IN (SELECT recipient_user_id FROM worker_district_appointment_mail)').run();
  emails.length=0;
  w.setEmailSenderForTests(async(to,subject,html)=>{emails.push({to,subject,html});if(shouldFail){shouldFail=false;return false;}return true;});
- r=await w.processDistrictAppointmentMail(env,100);assert.equal(r.failed,1);assert.equal(r.sent,totalCopies-1);
+ const failingPortal={...env,DB:{...DB,prepare(sql){
+   if (shouldFail && sql.includes('INSERT INTO notifications')) throw new Error('Temporary notification write failure');
+   return DB.prepare(sql);
+ }}};
+ r=await w.processDistrictAppointmentMail(failingPortal,100);assert.equal(r.failed,1);assert.equal(r.sent,totalCopies-1);
  assert.equal(n('SELECT COUNT(*) FROM worker_district_appointment_mail WHERE completed_at IS NULL'),1);
- for(const e of emails) {assert.ok(e.subject.startsWith('[Salinan Daerah]'));assert.match(e.html,/QA Home/,'mail context frozen at event');assert.doesNotMatch(e.html,/NAMA DITUKAR SELEPAS PERISTIWA/);assert.doesNotMatch(e.html,/lantikan-jawab-token|email_token|penilaian_token|tg_token/);}
+ for(const e of emails) {assert.ok(e.subject.startsWith('[Daerah] Lantikan ditolak:'));assert.match(e.html,/QA Home/,'mail context frozen at event');assert.doesNotMatch(e.html,/NAMA DITUKAR SELEPAS PERISTIWA/);assert.doesNotMatch(e.html,/lantikan-jawab-token|email_token|penilaian_token|tg_token/);}
  const sentBefore=emails.length;await w.processDistrictAppointmentMail(env,100);assert.equal(emails.length,sentBefore,'retry waits until due');
  db.prepare('UPDATE worker_district_appointment_mail SET next_attempt_at=NULL WHERE id=?').run(failedId);
  const parallel=await Promise.all([w.processDistrictAppointmentMail(env,100),w.processDistrictAppointmentMail(env,100)]);
