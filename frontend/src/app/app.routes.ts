@@ -1,4 +1,5 @@
-import { Routes } from '@angular/router';
+import { inject } from '@angular/core';
+import { Router, Routes } from '@angular/router';
 import { authGuard } from './core/guards/auth.guard';
 import { guestGuard } from './core/guards/guest.guard';
 import { roleGuard } from './core/guards/role.guard';
@@ -70,6 +71,9 @@ export const routes: Routes = [
       },
       {
         path: 'permohonan',
+        canActivate: [(route) => route.queryParamMap.get('type') !== 'pp' ||
+          inject(Router).createUrlTree(['/admin/permohonan-pp'], { queryParams: route.queryParams })],
+        runGuardsAndResolvers: 'paramsOrQueryParamsChange',
         loadComponent: () =>
           import('./features/admin/applications/applications.component').then((m) => m.AdminApplicationsComponent),
         data: { group: 'pengadil' },
@@ -79,6 +83,12 @@ export const routes: Routes = [
         loadComponent: () =>
           import('./features/admin/applications/applications.component').then((m) => m.AdminApplicationsComponent),
         data: { group: 'penilai' },
+      },
+      {
+        path: 'permohonan-pp',
+        loadComponent: () =>
+          import('./features/admin/applications/applications.component').then((m) => m.AdminApplicationsComponent),
+        data: { group: 'pp' },
       },
       {
         path: 'pengadil-berdaftar',

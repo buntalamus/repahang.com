@@ -5,8 +5,7 @@
   <!-- Header -->
   <div class="mb-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
     <div>
-      <h2 class="text-2xl font-bold text-gray-900 tracking-tight">{{ group === 'penilai' ? 'Permohonan Penilai Pengadil' : 'Permohonan Pengadil' }}</h2>
-      <p class="text-sm text-gray-600 mt-1">{{ group === 'penilai' ? 'Urus permohonan pendaftaran Penilai Pengadil (Referee Assessor).' : 'Urus permohonan pendaftaran pengadil, Pegawai Pembangunan, Ujian Kelas III FAM dan Ujian Kelas I FAM.' }}</p>
+      <h2 class="text-2xl font-bold text-gray-900 tracking-tight">{{ pageTitle }}</h2>
     </div>
     <div class="flex flex-wrap gap-2">
       <button type="button" (click)="downloadShirtSizes()" [disabled]="exportingShirtSizes() || !filtered.length"
@@ -73,7 +72,7 @@
             <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
           </div>
           <input type="text" id="searchQuery" [(ngModel)]="searchQuery" (ngModelChange)="applyFilter()"
-            placeholder="Nama, No. KP, Emel..."
+            [placeholder]="activeTab === 'pp' ? 'Nama, No. KP, emel atau jenis permohonan' : 'Nama, No. KP, emel...'"
             class="block w-full pl-10 pr-3 py-2 border border-gray-300 rounded-lg outline-none focus:ring-1 focus:ring-blue-500 focus:border-blue-500 text-sm" />
         </div>
       </div>
@@ -170,6 +169,9 @@
 
               <!-- Status -->
               <td class="px-4 py-3">
+                @if (activeTab === 'pp') {
+                  <p class="text-xs font-medium text-gray-900 mb-1">{{ app.jenis_permohonan }}</p>
+                }
                 @if (isUjianTab) {
                   @if (app.status_ujian) {
                     <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold border"
@@ -268,10 +270,7 @@
                         </div>
                       </div>
                       <div class="flex flex-wrap items-center gap-4 mt-4 pt-4 border-t border-gray-200">
-                        @if (app.payment_amount) {
-                          <span class="text-xs text-gray-600">Bayaran: <span class="font-semibold text-gray-700">RM{{ app.payment_amount }}</span></span>
-                        }
-                        @if (app.url_resit) {
+                                @if (app.url_resit) {
                           <a [href]="app.url_resit" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 hover:text-blue-800 hover:underline">
                             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
                             Lihat Resit Bayaran
@@ -333,6 +332,9 @@
                         }
                         @if (app.jenis_permohonan) {
                           <span class="text-xs text-gray-600">Jenis: <span class="font-medium text-gray-600">{{ app.jenis_permohonan }}</span></span>
+                        }
+                        @if (activeTab === 'pp' && formCopyUrl(app); as url) {
+                          <a [href]="url" target="_blank" rel="noopener" class="text-xs font-medium text-blue-700 hover:underline">Salinan Borang</a>
                         }
                       </div>
                     }
@@ -403,6 +405,9 @@
                   }
                 }
               </div>
+              @if (activeTab === 'pp') {
+                <p class="text-xs font-medium text-gray-900 mt-1">{{ app.jenis_permohonan }}</p>
+              }
               <p class="text-xs text-gray-600 mt-0.5">{{ app.no_kp }}</p>
               <p class="text-xs text-gray-600">{{ app.no_telefon || '-' }} &middot; {{ app.emel || app.user_email || '-' }}</p>
             </div>
@@ -453,8 +458,8 @@
               </div>
               <div class="flex flex-wrap items-center gap-3 pt-2">
                 @if (app.payment_amount) {
-                  <span class="text-xs text-gray-600">Bayaran: <span class="font-semibold text-gray-700">RM{{ app.payment_amount }}</span></span>
-                }
+                          <span class="text-xs text-gray-600">Bayaran: <span class="font-semibold text-gray-700">RM{{ app.payment_amount }}</span></span>
+                        }
                 @if (app.url_resit) {
                   <a [href]="app.url_resit" target="_blank" rel="noopener" class="inline-flex items-center gap-1 text-xs font-medium text-blue-600">
                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
@@ -491,6 +496,9 @@
                 <p class="text-xs text-gray-700">{{ app.nama_waris || '-' }} @if (app.hubungan_waris) { ({{ app.hubungan_waris }}) } @if (app.telefon_waris) { — {{ app.telefon_waris }} }</p>
               </div>
               <div class="flex flex-wrap items-center gap-3 pt-2">
+                @if (app.payment_amount) {
+                  <span class="text-xs text-gray-600">Bayaran: <span class="font-semibold text-gray-700">RM{{ app.payment_amount }}</span></span>
+                }
                 @if (app.url_resit) {
                   <a [href]="app.url_resit" target="_blank" rel="noopener" class="inline-flex items-center gap-1 text-xs font-medium text-blue-600">
                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
@@ -499,6 +507,9 @@
                 }
                 @if (app.total_matches > 0) {
                   <span class="text-xs text-gray-600"><span class="font-semibold">{{ app.total_matches }}</span> perlawanan</span>
+                }
+                @if (activeTab === 'pp' && formCopyUrl(app); as url) {
+                  <a [href]="url" target="_blank" rel="noopener" class="text-xs font-medium text-blue-700 hover:underline">Salinan Borang</a>
                 }
               </div>
             }

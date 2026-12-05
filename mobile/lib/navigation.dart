@@ -70,6 +70,8 @@ List<MenuSection> menuFor(SessionUser user) {
               () => const AdminPermohonanScreen(title: 'Permohonan Pengadil', types: ['berdaftar', 'kelas3', 'kelas1'])),
           screen('Permohonan Penilai', Icons.rate_review_outlined,
               () => const AdminPermohonanScreen(title: 'Permohonan Penilai', types: ['penilai'])),
+          screen('Permohonan PP', Icons.admin_panel_settings_outlined,
+              () => const AdminPermohonanScreen(title: 'Permohonan PP', types: ['pp'])),
         ]),
         MenuSection('Lantikan & Perlawanan', [
           page('Lantikan Pegawai', Icons.event_note_outlined, 'lantikan'),

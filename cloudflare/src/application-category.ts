@@ -15,6 +15,29 @@ export const APPLICATION_CATEGORY_SQL = `CASE
   WHEN p.jenis_borang='pp_berdaftar' THEN 'pp_berdaftar'
   ELSE 'lain_lain' END`;
 
+/** Admin queues group PP annual applications by the applicant's role. */
+export const ADMIN_APPLICATION_QUEUE_SQL = `CASE
+  WHEN (${APPLICATION_CATEGORY_SQL}) IN ('pegawai_pembangunan','pp_berdaftar')
+    OR (p.jenis_borang IN ('pengadil_berdaftar','penilai_berdaftar')
+      AND EXISTS (SELECT 1 FROM users applicant WHERE applicant.id=p.user_id AND applicant.role='PP Daerah'))
+    THEN 'pegawai_pembangunan'
+  ELSE (${APPLICATION_CATEGORY_SQL}) END`;
+
+export const ADMIN_APPLICATION_LABEL_SQL = `CASE
+  WHEN (${ADMIN_APPLICATION_QUEUE_SQL})='pegawai_pembangunan' THEN
+    CASE (${APPLICATION_CATEGORY_SQL})
+      WHEN 'pengadil_berdaftar' THEN 'Pembaharuan Tahunan Pengadil'
+      WHEN 'penilai_berdaftar' THEN 'Pembaharuan Tahunan RA'
+      WHEN 'pegawai_pembangunan' THEN 'Borang Pengadil (R1/R2) — Rekod Lama'
+      ELSE 'Pendaftaran PP — Rekod Lama' END
+  ELSE CASE (${APPLICATION_CATEGORY_SQL})
+    WHEN 'pengadil_berdaftar' THEN 'Pengadil Berdaftar'
+    WHEN 'penilai_berdaftar' THEN 'Penilai Pengadil Berdaftar'
+    WHEN 'kelas3_fam' THEN 'Kelas III FAM'
+    WHEN 'ujian_kelas1_fam' THEN 'Ujian Kelas I FAM'
+    WHEN 'ujian_kecergasan' THEN 'Ujian Kecergasan (Rekod Lama)'
+    ELSE p.jenis_borang END END`;
+
 /**
  * The workflow an application is shown with. Every form, Kelas I FAM included,
  * moves through status_workflow (Menunggu PP Daerah -> Menunggu Admin -> Lengkap/

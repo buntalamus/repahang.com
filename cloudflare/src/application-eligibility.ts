@@ -3,6 +3,7 @@
  * Statistik eligibility lists, so both always agree.
  */
 import { applicationSettingDefaults } from './applications';
+import { REFEREE_CAPABILITY_SQL } from './auth';
 import { missingRefereeProfile } from './referee-profile';
 import type { Env } from './types';
 import { klYear, sessionYears } from './application-year';
@@ -64,12 +65,7 @@ export async function eligibilityLists(env: Env) {
       u.status_kerja,u.jawatan,u.nama_majikan,u.alamat_majikan1,u.poskod_majikan,u.daerah_majikan,
       u.negeri_majikan,u.nama_waris,u.hubungan_waris,u.telefon_waris,u.url_gambar_profil,u.saiz_baju,
       u.tahun_mula_aktif,COALESCE(pb.daerah,'Tanpa Daerah') AS daerah,
-      CASE WHEN u.role='Pengadil' OR (u.role='PP Daerah' AND
-        (u.jenis_pengadil IN ('Pengadil Negeri','Pengadil Kebangsaan','Kelas III FAM','Kelas I FAM')
-         OR EXISTS (SELECT 1 FROM permohonan ref WHERE ref.user_id=u.id
-           AND ref.jenis_borang='pengadil_berdaftar' AND ref.status='Approved'
-           AND COALESCE(ref.jenis_pengadil,'') NOT IN ('Penilai Pengadil','Pegawai Pembangunan'))))
-        THEN 1 ELSE 0 END AS can_referee,
+      ${REFEREE_CAPABILITY_SQL} AS can_referee,
       (SELECT COUNT(*) FROM perlawanan m WHERE m.user_id=u.id AND m.status_pp='Disahkan'
         AND substr(m.tarikh,1,4)=?) AS matches,
       ${CLASS_THREE_YEAR_SQL('u')} AS kelas3_year
@@ -93,7 +89,8 @@ export async function eligibilityLists(env: Env) {
   const classThree = (row: Candidate) => Number(row.kelas3_year) < 9999 ? Number(row.kelas3_year) : null;
 
   // Annual registration: the minimum verified matches of the previous season (PP Daerah are exempt).
-  const berdaftar = referees.filter((row) => row.role === 'PP Daerah' || Number(row.matches) >= minimum)
+  const berdaftar = candidates.results.filter((row) => Number(row.can_referee) === 1 &&
+    (row.role === 'PP Daerah' || (notRa(row) && Number(row.matches) >= minimum)))
     .map((row) => entry(row, 'pengadil_berdaftar', { perlawanan: Number(row.matches) }));
   // Kelas III FAM: age range in the examination year, not already holding Kelas III or Kelas I.
   const kelas3 = referees.filter((row) => {

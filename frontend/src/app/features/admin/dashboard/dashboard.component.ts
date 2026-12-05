@@ -28,7 +28,7 @@ export class AdminDashboardComponent implements OnInit {
     total: number; pending: number; approved: number }[] = [
     { key: 'pengadil_berdaftar', label: 'Pengadil Berdaftar', route: '/admin/permohonan', type: 'berdaftar', year: new Date().getFullYear(), total: 0, pending: 0, approved: 0 },
     { key: 'penilai_berdaftar', label: 'Penilai Pengadil Berdaftar', route: '/admin/permohonan-ra', year: new Date().getFullYear(), total: 0, pending: 0, approved: 0 },
-    { key: 'pegawai_pembangunan', label: 'Pegawai Pembangunan', route: '/admin/permohonan', type: 'pp', year: new Date().getFullYear(), total: 0, pending: 0, approved: 0 },
+    { key: 'pegawai_pembangunan', label: 'Permohonan PP', route: '/admin/permohonan-pp', type: 'pp', year: new Date().getFullYear(), total: 0, pending: 0, approved: 0 },
     { key: 'kelas3_fam', label: 'Kelas III FAM', route: '/admin/permohonan', type: 'kelas3', year: new Date().getFullYear(), total: 0, pending: 0, approved: 0 },
     { key: 'ujian_kelas1_fam', label: 'Kelas I FAM', route: '/admin/permohonan', type: 'kelas1', year: new Date().getFullYear(), total: 0, pending: 0, approved: 0 },
   ];
@@ -112,7 +112,7 @@ export class AdminDashboardComponent implements OnInit {
   private groupRecentApplications(): void {
     this.applicationGroups = this.applicationCards.map(({ key, label, route, type, year }) => ({
       key, label, route, type, year,
-      items: this.recentApplications.filter(app => app.application_category === key ||
+      items: this.recentApplications.filter(app => (app.application_queue ?? app.application_category) === key ||
         (key === 'pegawai_pembangunan' && app.application_category === 'pp_berdaftar')).slice(0, 3),
     }));
   }

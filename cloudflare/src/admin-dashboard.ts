@@ -1,14 +1,14 @@
 import { currentUser, json } from './auth';
 import type { Env } from './types';
-import { APPLICATION_CATEGORY_SQL, countApplicationRows } from './application-category';
+import { ADMIN_APPLICATION_QUEUE_SQL, countApplicationRows } from './application-category';
 import { ACTIVE_SESSION_SQL, loadSessionYears, windowYears, type SessionYears } from './application-year';
 import { identifiedMatchKeySql } from './recorded-match-key';
 
 /** Each form counted in its own active session: annual registration vs Kelas III / I FAM. */
 async function applicationCounts(env: Env, years: SessionYears) {
-  const rows = await env.DB.prepare(`SELECT ${APPLICATION_CATEGORY_SQL} AS application_category,
+  const rows = await env.DB.prepare(`SELECT ${ADMIN_APPLICATION_QUEUE_SQL} AS application_category,
     p.status,p.status_workflow,p.workflow_status
-    FROM permohonan p WHERE ${ACTIVE_SESSION_SQL(APPLICATION_CATEGORY_SQL)}`)
+    FROM permohonan p WHERE ${ACTIVE_SESSION_SQL(ADMIN_APPLICATION_QUEUE_SQL)}`)
     .bind(years.exam, years.annual).all<Record<string, unknown>>();
   return countApplicationRows(rows.results);
 }

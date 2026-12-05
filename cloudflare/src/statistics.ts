@@ -1,7 +1,7 @@
 import { currentUser, json } from './auth';
 import type { Env } from './types';
 import { eligibilityLists } from './application-eligibility';
-import { APPLICATION_CATEGORY_SQL, applicationStatus, countApplicationRows } from './application-category';
+import { ADMIN_APPLICATION_QUEUE_SQL, APPLICATION_CATEGORY_SQL, applicationStatus, countApplicationRows } from './application-category';
 import { KUP_POSITIONS } from './php/lantikan-helper';
 import { identifiedMatchKeySql } from './recorded-match-key';
 
@@ -89,6 +89,7 @@ export async function statistics(request: Request, env: Env): Promise<Response> 
     // fitness result lives on the separate 'ujian_kecergasan' row of that year.
     env.DB.prepare(`SELECT p.status,p.status_workflow,p.workflow_status,p.tarikh_hantar,
       ${APPLICATION_CATEGORY_SQL} AS application_category,
+      ${ADMIN_APPLICATION_QUEUE_SQL} AS application_queue,
       COALESCE(NULLIF(trim(pb.daerah),''),'Tanpa Daerah') AS daerah,p.status_seminar,
       CASE WHEN p.jenis_borang<>'pengadil_berdaftar' THEN NULL
         WHEN p.tahun_permohonan>=2027 THEN p.status_ujian
@@ -183,7 +184,9 @@ export async function statistics(request: Request, env: Env): Promise<Response> 
     monthCount(monthlyTrend, referee.approval_date);
   }
 
-  const categoryCounts = countApplicationRows(applications.results);
+  const categoryCounts = countApplicationRows(applications.results.map(row => ({
+    ...row, application_category: row.application_queue,
+  })));
   const applicationStats = {
     total: applications.results.length, approved: 0,
     types: Object.fromEntries(Object.entries(categoryCounts).map(([key, value]) => [key, value.total])) as Counts,
@@ -198,7 +201,7 @@ export async function statistics(request: Request, env: Env): Promise<Response> 
     if (status === 'approved') applicationStats.statusBreakdown.Lengkap++;
     else if (status === 'rejected') applicationStats.statusBreakdown.Ditolak++;
     else applicationStats.statusBreakdown.Menunggu++;
-    const type = String(application.application_category ?? 'lain_lain');
+    const type = String(application.application_queue ?? 'lain_lain');
     monthCount(applicationStats.byType[type].monthlyTrend, application.tarikh_hantar);
     monthCount(applicationStats.monthlyTrend, application.tarikh_hantar);
   }
@@ -215,7 +218,7 @@ export async function statistics(request: Request, env: Env): Promise<Response> 
     patch_eligible: 0,
   };
   for (const application of applications.results) {
-    const type = String(application.application_category ?? 'lain_lain');
+    const type = String(application.application_queue ?? 'lain_lain');
     const status = applicationStatus(application);
     const name = String(application.daerah);
     const districts = districtsByType.get(type) ?? new Map<string, DistrictRow>();
@@ -225,7 +228,7 @@ export async function statistics(request: Request, env: Env): Promise<Response> 
     districts.set(name, district);
     district.total++;
     district[status]++;
-    if (type !== 'pengadil_berdaftar' || status !== 'approved') continue;
+    if (application.application_category !== 'pengadil_berdaftar' || status !== 'approved') continue;
     const fitness = application.fitness_status;
     if (fitness === 'Lulus') { annual.fitness.lulus++; annual.patch_eligible++; district.lulus_ujian++; }
     else if (fitness === 'Tidak Lulus') annual.fitness.tidak_lulus++;

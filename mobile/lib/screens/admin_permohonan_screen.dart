@@ -12,6 +12,7 @@ List<Map<String, dynamic>> _rows(Object? list) =>
 const _types = {
   'berdaftar': ('Pengadil Berdaftar', 'pengadil_berdaftar'),
   'penilai': ('Penilai Pengadil Berdaftar', 'penilai_berdaftar'),
+  'pp': ('Permohonan PP', 'pp'),
   'kelas3': ('Kelas III FAM', 'kelas3_fam'),
   'kelas1': ('Ujian Kelas I FAM', 'ujian_kelas1_fam'),
 };
@@ -20,7 +21,7 @@ const _types = {
 /// (/api/admin-applications.php), with approve / reject / delete — the
 /// website's /admin/permohonan, /admin/permohonan-ra and /admin/laporan.
 class AdminPermohonanScreen extends StatefulWidget {
-  const AdminPermohonanScreen({super.key, required this.title, this.types = const ['berdaftar', 'penilai', 'kelas3', 'kelas1']});
+  const AdminPermohonanScreen({super.key, required this.title, this.types = const ['berdaftar', 'penilai', 'pp', 'kelas3', 'kelas1']});
   final String title;
 
   /// Keys of [_types] shown as tabs.
@@ -35,11 +36,11 @@ class _AdminPermohonanScreenState extends State<AdminPermohonanScreen> {
   late String _type = widget.types.first;
   int _year = DateTime.now().year + 1;
 
-  /// Session year per window from application-settings.php: Berdaftar/Penilai
+  /// Session year per window from application-settings.php: Berdaftar/Penilai/PP
   /// follow application_year, Kelas III / Kelas I FAM the current year.
   Map<String, dynamic> _sessionYears = {};
   bool _yearChosen = false;
-  static const _tabWindow = {'berdaftar': 'berdaftar', 'penilai': 'penilai', 'kelas3': 'bertulis', 'kelas1': 'kelas1'};
+  static const _tabWindow = {'berdaftar': 'berdaftar', 'penilai': 'penilai', 'pp': 'berdaftar', 'kelas3': 'bertulis', 'kelas1': 'kelas1'};
 
   @override
   void initState() {
@@ -122,7 +123,8 @@ class _AdminPermohonanScreenState extends State<AdminPermohonanScreen> {
               final shown = all.where((a) {
                 if (_status != 'semua' && _group(text(a['status'], '')) != _status) return false;
                 return q.isEmpty ||
-                    '${a['nama_penuh']} ${a['no_kp']} ${a['emel']} ${a['district_nama']}'.toLowerCase().contains(q);
+                    '${a['nama_penuh']} ${a['no_kp']} ${a['emel']} ${a['district_nama']} ${a['jenis_permohonan']}'
+                        .toLowerCase().contains(q);
               }).toList();
               int count(String g) => all.where((a) => _group(text(a['status'], '')) == g).length;
               return RefreshList(onRefresh: reload, children: [
@@ -137,8 +139,9 @@ class _AdminPermohonanScreenState extends State<AdminPermohonanScreen> {
                 ]),
                 const SizedBox(height: 12),
                 TextField(
-                  decoration: const InputDecoration(hintText: 'Cari nama, No. KP, emel atau daerah',
-                      prefixIcon: Icon(Icons.search_rounded)),
+                  decoration: InputDecoration(
+                      hintText: _type == 'pp' ? 'Cari nama, daerah atau jenis permohonan' : 'Cari nama, No. KP, emel atau daerah',
+                      prefixIcon: const Icon(Icons.search_rounded)),
                   onChanged: (v) => setState(() => _query = v.trim()),
                 ),
                 const SizedBox(height: 8),
@@ -159,6 +162,7 @@ class _AdminPermohonanScreenState extends State<AdminPermohonanScreen> {
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                           Text(text(a['nama_penuh']), maxLines: 1, overflow: TextOverflow.ellipsis,
                               style: const TextStyle(fontWeight: FontWeight.w700)),
+                          if (_type == 'pp') Text(text(a['jenis_permohonan'])),
                           Text('${text(a['district_nama'])} · ${text(a['tarikh_hantar'])}', maxLines: 1,
                               overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12.5, color: AppColors.muted)),
                           const SizedBox(height: 6),
@@ -201,6 +205,7 @@ class _ApplicationSheetState extends State<_ApplicationSheet> {
   String? get _pdfType => switch ('${a['application_category'] ?? a['jenis_borang']}') {
         'pengadil_berdaftar' => 'pengadil_berdaftar',
         'penilai_berdaftar' => 'penilai_berdaftar',
+        'pegawai_pembangunan' when a['jenis_borang'] == 'pengadil_berdaftar' => 'pengadil_berdaftar',
         'kelas3_fam' => 'kelas3_fam',
         'ujian_kelas1_fam' when a['status'] == 'Lengkap' => 'ujian_kelas1',
         _ => null,

@@ -155,6 +155,9 @@ export async function submitRefereeApplication(request: Request, env: Env): Prom
   if (user.role === 'PP Daerah' && type === 'pengadil_berdaftar' && Number(user.can_referee) !== 1) {
     return json({error: true, message: 'Akaun PP ini tidak mempunyai kelayakan pengadil.'}, 403);
   }
+  if (user.role === 'PP Daerah' && type === 'penilai_berdaftar' && Number(user.can_ra) !== 1) {
+    return json({error: true, message: 'Akaun PP ini tidak mempunyai kelayakan Penilai Pengadil (RA).'}, 403);
+  }
 
   const settingsRows = await env.DB.prepare('SELECT setting_key,setting_value FROM application_settings')
     .all<{setting_key: string; setting_value: string}>();
@@ -183,6 +186,16 @@ export async function submitRefereeApplication(request: Request, env: Env): Prom
     FROM users WHERE id=? LIMIT 1
   `).bind(user.id).first<Profile>();
   if (!profile) return json({error: true, message: 'Profil pengguna tidak dijumpai.'}, 400);
+  let applicationQualification = profileValue(profile, 'jenis_pengadil');
+  if (user.role === 'PP Daerah' && type === 'penilai_berdaftar') applicationQualification = 'Penilai Pengadil';
+  if (user.role === 'PP Daerah' && type === 'pengadil_berdaftar' &&
+      ['PENILAI PENGADIL', 'PEGAWAI PEMBANGUNAN'].includes(applicationQualification.toUpperCase())) {
+    const previous = await env.DB.prepare(`SELECT jenis_pengadil FROM permohonan
+      WHERE user_id=? AND jenis_borang='pengadil_berdaftar' AND status='Approved'
+        AND UPPER(TRIM(COALESCE(jenis_pengadil,''))) NOT IN ('','PENILAI PENGADIL','PEGAWAI PEMBANGUNAN')
+      ORDER BY tahun_permohonan DESC,id DESC LIMIT 1`).bind(user.id).first<{jenis_pengadil: string}>();
+    applicationQualification = previous?.jenis_pengadil ?? 'Pengadil';
+  }
   if (type === 'pengadil_berdaftar') {
     const missing = missingRefereeProfile(profile);
     if (missing.length) return json({error: true,
@@ -262,7 +275,8 @@ export async function submitRefereeApplication(request: Request, env: Env): Prom
   const reviewers = districtReviewers.length ? districtReviewers : (await env.DB.prepare(`
     SELECT id,nama_penuh,email FROM users WHERE role='Admin' AND aktif=1`)
     .all<{id: number; nama_penuh: string; email: string | null}>()).results;
-  const reviewerPage = districtReviewers.length ? ppPage[type] : adminPage(type);
+  const reviewerPage = districtReviewers.length ? ppPage[type]
+    : user.role === 'PP Daerah' && annual.has(type) ? '/admin/permohonan-pp' : adminPage(type);
   const uploaded: string[] = [];
   const suffix = `${user.id}_${Date.now()}_${crypto.randomUUID()}`;
   const receiptKey = receiptInfo ? `applications/resit_${suffix}.${receiptInfo.ext}` : '';
@@ -292,7 +306,7 @@ export async function submitRefereeApplication(request: Request, env: Env): Prom
       user.id, profile.district_id === null ? null : Number(profile.district_id),
       profile.persatuan_id === null ? null : Number(profile.persatuan_id), year, type,
       fromProfile('nama_penuh'), fromProfile('no_ic'), fromProfile('email'),
-      fromProfile('no_telefon'), fromProfile('jantina'), fromProfile('jenis_pengadil'),
+      fromProfile('no_telefon'), fromProfile('jantina'), applicationQualification,
       fromProfile('alamat1'), fromProfile('alamat2') || null, fromProfile('poskod'),
       fromProfile('daerah'), fromProfile('negeri'), fromProfile('status_kerja'),
       fromProfile('jawatan') || null, fromProfile('nama_majikan') || null,
@@ -313,12 +327,14 @@ export async function submitRefereeApplication(request: Request, env: Env): Prom
     if (pictureKey) statements.push(env.DB.prepare(`
       UPDATE users SET url_gambar_profil=? WHERE id=?
     `).bind(`/uploads/${pictureKey}`, user.id));
-    statements.push(env.DB.prepare(`
+    const matchLink = type === 'pengadil_berdaftar' ? env.DB.prepare(`
       UPDATE perlawanan SET permohonan_id=(
         SELECT id FROM permohonan WHERE user_id=? AND jenis_borang=? AND tahun_permohonan=?
       ) WHERE user_id=? AND status_pp='Disahkan' AND substr(tarikh,1,4)=?
         AND (permohonan_id IS NULL OR permohonan_id=0)
-    `).bind(user.id, type, year, user.id, matchYear));
+    `).bind(user.id, type, year, user.id, matchYear) : null;
+    const matchLinkIndex = statements.length;
+    if (matchLink) statements.push(matchLink);
     const reviewMessage = `Permohonan ${formLabel[type]} ${year} daripada ${fromProfile('nama_penuh')} (${fromProfile('jenis_pengadil') || '-'}) menunggu semakan anda.`;
     for (const reviewer of reviewers) {
       statements.push(env.DB.prepare(`INSERT INTO notifications(user_id,type,subject,message,created_at)
@@ -326,7 +342,7 @@ export async function submitRefereeApplication(request: Request, env: Env): Prom
         .bind(reviewer.id, reviewMessage));
     }
     const results = await env.DB.batch(statements);
-    const linkedMatches = Number(results[pictureKey ? 2 : 1]?.meta.changes || 0);
+    const linkedMatches = matchLink ? Number(results[matchLinkIndex].meta.changes || 0) : 0;
     const saved = await env.DB.prepare(`
       SELECT id FROM permohonan WHERE user_id=? AND jenis_borang=? AND tahun_permohonan=?
     `).bind(user.id, type, year).first<{id: number}>();
@@ -353,7 +369,7 @@ export async function submitRefereeApplication(request: Request, env: Env): Prom
     }));
     const emailSent = await sendApplicationReceipt(env, request, {
       email: fromProfile('email'), nama: fromProfile('nama_penuh'), applicationId,
-      jenisPengadil: fromProfile('jenis_pengadil') || '-', year, type, fee, role: user.role, workflow: initialWorkflow,
+      jenisPengadil: applicationQualification || '-', year, type, fee, role: user.role, workflow: initialWorkflow,
     });
     return json({error: false, message: 'Permohonan berjaya dihantar!',
       application_id: applicationId, linked_matches: linkedMatches, email_sent: emailSent,

@@ -29,13 +29,14 @@ const MOBILE_SESSION_SECONDS = 90 * 24 * 60 * 60;
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const LIMIT_WINDOW_SECONDS = 15 * 60;
 const MAX_FAILURES = 10;
-const CAPABILITIES = `
-  CASE WHEN u.role='Pengadil' OR (u.role='PP Daerah' AND
+export const REFEREE_CAPABILITY_SQL = `CASE WHEN u.role='Pengadil' OR (u.role='PP Daerah' AND
     (u.jenis_pengadil IN ('Pengadil Negeri','Pengadil Kebangsaan','Kelas III FAM','Kelas I FAM')
      OR EXISTS (SELECT 1 FROM permohonan ref WHERE ref.user_id=u.id
        AND ref.jenis_borang='pengadil_berdaftar' AND ref.status='Approved'
-       AND COALESCE(ref.jenis_pengadil,'') NOT IN ('Penilai Pengadil','Pegawai Pembangunan'))))
-    THEN 1 ELSE 0 END AS can_referee,
+       AND UPPER(TRIM(COALESCE(ref.jenis_pengadil,''))) NOT IN ('PENILAI PENGADIL','PEGAWAI PEMBANGUNAN'))))
+    THEN 1 ELSE 0 END`;
+const CAPABILITIES = `
+  ${REFEREE_CAPABILITY_SQL} AS can_referee,
   CASE WHEN u.role='Penilai' OR u.jenis_pengadil='Penilai Pengadil'
     OR EXISTS (SELECT 1 FROM permohonan ra WHERE ra.user_id=u.id
       AND ra.jenis_borang='penilai_berdaftar' AND ra.status='Approved')

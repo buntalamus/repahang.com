@@ -44,20 +44,36 @@ try {
   setting('penilai_open','1');
   setting('penilai_open_date','');
   setting('penilai_close_date','');
+  db.prepare("UPDATE users SET jenis_pengadil='Penilai Pengadil' WHERE id=?").run(applicant);
+  db.prepare("DELETE FROM permohonan WHERE user_id IN (?,?) AND jenis_borang IN ('pengadil_berdaftar','penilai_berdaftar')")
+    .run(applicant,otherPp);
+  db.prepare(`INSERT INTO permohonan(user_id,tahun_permohonan,jenis_borang,jenis_pengadil,status,status_workflow,
+      nama_penuh,no_kp,emel,no_telefon,jantina,alamat1,poskod,daerah,negeri,status_kerja,nama_waris,hubungan_waris,telefon_waris)
+    VALUES(?,2026,'pengadil_berdaftar','PEGAWAI PEMBANGUNAN','Approved','Lengkap',
+      'PP Ujian','000101000001','','','Lelaki','Alamat ujian','26000','Rompin','Pahang','Bekerja','Waris ujian','Saudara','')`)
+    .run(applicant);
+  db.prepare("UPDATE users SET jenis_pengadil='Pengadil Negeri' WHERE id=?").run(otherPp);
+  async function submitAs(cookie,type,form=new FormData()) {
+    form.set('jenis_borang',type);
+    return submitRefereeApplication(new Request(url+'pengadil-application.php',{method:'POST',
+      headers:{Cookie:cookie},body:form}),env);
+  }
+  assert.equal((await submitAs(applicantCookie,'pengadil_berdaftar')).status,403);
+  assert.equal((await submitAs(otherCookie,'penilai_berdaftar')).status,403);
   const picture=testPng();
   const data=new FormData();
-  data.set('jenis_borang','penilai_berdaftar');
   data.set('nama_waris','Waris Ujian');
   data.set('hubungan_waris','Keluarga');
   data.set('telefon_waris','0123456789');
   data.set('saiz_baju','M');
   data.set('resit',new File([picture],'resit.png',{type:'image/png'}));
   data.set('gambar',new File([picture],'gambar.png',{type:'image/png'}));
-  const response=await submitRefereeApplication(new Request(url+'pengadil-application.php',{method:'POST',
-    headers:{Cookie:applicantCookie},body:data}),env);
+  const response=await submitAs(applicantCookie,'penilai_berdaftar',data);
   const body=await response.json();
   assert.equal(response.status,200,JSON.stringify(body));
   assert.equal(workflow(body.application_id),'Menunggu Admin');
+  assert.equal(body.linked_matches,0);
+  assert.equal(db.prepare('SELECT jenis_pengadil FROM permohonan WHERE id=?').get(body.application_id).jenis_pengadil,'Penilai Pengadil');
 
   assert.match(emails.at(-1).text,/Menunggu Kelulusan Admin/);
 

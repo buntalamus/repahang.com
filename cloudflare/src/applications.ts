@@ -7,7 +7,7 @@ import { boundedJson } from './request';
 import type { Env } from './types';
 import { blastKelas3Welcome } from './kelas3-welcome';
 import { wroteRow } from './d1-changes';
-import { APPLICATION_CATEGORY_SQL, APPLICATION_WORKFLOW_SQL } from './application-category';
+import { ADMIN_APPLICATION_LABEL_SQL, ADMIN_APPLICATION_QUEUE_SQL, APPLICATION_CATEGORY_SQL, APPLICATION_WORKFLOW_SQL } from './application-category';
 import { sessionYears, windowYears } from './application-year';
 import { applicationWindow, klToday } from './application-window';
 import { sendApplicationReceipt, type FormType } from './application-submit';
@@ -128,12 +128,8 @@ export async function adminApplications(request: Request, env: Env): Promise<Res
   }
   const url = new URL(request.url);
   const status = url.searchParams.get('status') ?? 'all';
-  const applicationCategory = ADMIN_TYPES[url.searchParams.get('type') ?? ''] ?? null;
-  // Both the annual R1/R2 snapshot and the dedicated PP form belong in this queue.
-  const categories = applicationCategory === 'pegawai_pembangunan'
-    ? ['pegawai_pembangunan', 'pp_berdaftar'] : applicationCategory ? [applicationCategory] : [];
-  const categoryFilter = categories.length
-    ? `${APPLICATION_CATEGORY_SQL} IN (${categories.map(() => '?').join(',')})` : '1=1';
+  const queue = ADMIN_TYPES[url.searchParams.get('type') ?? ''] ?? null;
+  const queueFilter = `(? IS NULL OR (${ADMIN_APPLICATION_QUEUE_SQL})=?)`;
   const requestedYear = url.searchParams.get('year');
   const year = requestedYear === null ? null : Number(requestedYear);
   if (year !== null && (!Number.isInteger(year) || year < 2000 || year > 2100)) {
@@ -144,15 +140,8 @@ export async function adminApplications(request: Request, env: Env): Promise<Res
   const rows = await env.DB.prepare(`
     SELECT p.id, p.nama_penuh, p.jenis_permohonan AS jenis_permohonan_slug,
            p.jenis_borang,${APPLICATION_CATEGORY_SQL} AS application_category,
-           CASE ${APPLICATION_CATEGORY_SQL}
-             WHEN 'pengadil_berdaftar' THEN 'Pengadil Berdaftar'
-             WHEN 'penilai_berdaftar' THEN 'Penilai Pengadil Berdaftar'
-             WHEN 'pp_berdaftar' THEN 'Pegawai Pembangunan Berdaftar'
-             WHEN 'kelas3_fam' THEN 'Kelas III FAM'
-             WHEN 'ujian_kelas1_fam' THEN 'Ujian Kelas I FAM'
-             WHEN 'ujian_kecergasan' THEN 'Ujian Kecergasan (Rekod Lama)'
-             WHEN 'pegawai_pembangunan' THEN 'Pegawai Pembangunan'
-             ELSE p.jenis_borang END AS jenis_permohonan,
+           ${ADMIN_APPLICATION_QUEUE_SQL} AS application_queue,
+           ${ADMIN_APPLICATION_LABEL_SQL} AS jenis_permohonan,
            ${APPLICATION_WORKFLOW_SQL} AS status,
            CASE WHEN p.jenis_borang='pengadil_berdaftar' AND p.tahun_permohonan<2027
              THEN COALESCE(p.status_ujian,(SELECT f.status_ujian FROM permohonan f
@@ -165,7 +154,7 @@ export async function adminApplications(request: Request, env: Env): Promise<Res
            COALESCE(NULLIF(p.url_gambar_profil,''),u.url_gambar_profil) AS url_gambar_profil,
            p.no_kp, p.saiz_baju, p.alamat1, p.alamat2, p.poskod, p.daerah,
            p.negeri, p.status_kerja, p.jawatan, p.nama_majikan,
-           p.nama_waris, p.hubungan_waris, p.telefon_waris, p.url_resit,
+           p.nama_waris, p.hubungan_waris, p.telefon_waris, p.url_resit, p.payment_amount,
            penilai_det.jenis_penilai AS penilai_jenis,
            penilai_det.tahun_pengalaman AS penilai_tahun_pengalaman,
            penilai_det.kelayakan AS penilai_kelayakan,
@@ -178,10 +167,10 @@ export async function adminApplications(request: Request, env: Env): Promise<Res
     LEFT JOIN persatuan_bolasepak_daerah pb ON pb.id=p.persatuan_id
     LEFT JOIN penilai_permohonan penilai_det ON penilai_det.permohonan_id=p.id
     WHERE (?='all' OR ${APPLICATION_WORKFLOW_SQL}=?)
-      AND (${categoryFilter})
+      AND ${queueFilter}
       AND (? IS NULL OR p.tahun_permohonan=?)
     ORDER BY p.tarikh_hantar DESC
-  `).bind(status, status, ...categories, year, year).all();
+  `).bind(status, status, queue, queue, year, year).all();
 
   const month = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Kuala_Lumpur', month: '2-digit',
@@ -194,9 +183,9 @@ export async function adminApplications(request: Request, env: Env): Promise<Res
       SUM(CASE WHEN ${APPLICATION_WORKFLOW_SQL}='Lengkap' THEN 1 ELSE 0 END) AS total_approved,
       SUM(CASE WHEN ${APPLICATION_WORKFLOW_SQL}='Ditolak' THEN 1 ELSE 0 END) AS total_rejected
     FROM permohonan p
-    WHERE (${categoryFilter})
+    WHERE ${queueFilter}
       AND (? IS NULL OR p.tahun_permohonan=?)
-  `).bind(month, ...categories, year, year).first();
+  `).bind(month, queue, queue, year, year).first();
   // PDO returns aggregate values as strings in the original PHP response.
   const statistics = Object.fromEntries(Object.entries(stats ?? {}).map(([key, value]) =>
     [key, value === null ? null : String(value)]));

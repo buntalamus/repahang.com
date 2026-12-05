@@ -1,5 +1,5 @@
 import { districtOf, localOfficialSql } from './appointment-access';
-import { currentUser, json } from './auth';
+import { currentUser, json, REFEREE_CAPABILITY_SQL } from './auth';
 import type { Env } from './types';
 
 function pageNumber(value: string | null, fallback: number): number {
@@ -20,12 +20,7 @@ export async function activeReferees(request: Request, env: Env): Promise<Respon
     SELECT u.id, u.nama_penuh, u.role, u.no_ic AS no_kp, u.jenis_pengadil,
            u.no_telefon, u.saiz_baju, u.email, u.url_gambar_profil,
            u.daerah, u.negeri, p.nama_persatuan AS persatuan_nama,
-           CASE WHEN u.role='Pengadil' OR (u.role='PP Daerah' AND
-             (u.jenis_pengadil IN ('Pengadil Negeri','Pengadil Kebangsaan','Kelas III FAM','Kelas I FAM')
-              OR EXISTS (SELECT 1 FROM permohonan ref WHERE ref.user_id=u.id
-                AND ref.jenis_borang='pengadil_berdaftar' AND ref.status='Approved'
-                AND COALESCE(ref.jenis_pengadil,'') NOT IN ('Penilai Pengadil','Pegawai Pembangunan'))))
-             THEN 1 ELSE 0 END AS can_referee
+           ${REFEREE_CAPABILITY_SQL} AS can_referee
     FROM users u
     LEFT JOIN persatuan_bolasepak_daerah p ON p.id=u.persatuan_id
     WHERE (u.role IN ('Pengadil','PP Daerah','Penilai')

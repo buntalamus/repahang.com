@@ -1,6 +1,15 @@
 [
   {
     "release_version": "1.4.0+8",
+    "patch": 16,
+    "date": "2026-12-05",
+    "changes": [
+      "Admin: buka Permohonan PP untuk melihat pembaharuan tahunan PP Daerah. Jenis Pembaharuan Tahunan Pengadil atau Pembaharuan Tahunan RA dipaparkan pada setiap permohonan.",
+      "PP Daerah: pilihan borang pembaharuan tahunan dipaparkan mengikut kelayakan Pengadil dan Penilai Pengadil (RA)."
+    ]
+  },
+  {
+    "release_version": "1.4.0+8",
     "patch": 15,
     "date": "2026-12-04",
     "changes": [

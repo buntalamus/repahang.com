@@ -9,9 +9,9 @@ import os from 'node:os';
 const root=new URL('../../frontend/dist/frontend/browser/',import.meta.url).pathname;
 const out=new URL('../../output/pp-applications/',import.meta.url).pathname;
 await mkdir(out,{recursive:true});
-const row={id:604,nama_penuh:'PEMOHON PP UJIAN',jenis_borang:'pengadil_berdaftar',
-  jenis_pengadil:'Pegawai Pembangunan',jenis_permohonan:'Pegawai Pembangunan',
-  application_category:'pegawai_pembangunan',tahun_permohonan:2027,status:'Menunggu Admin',
+const row={id:604,nama_penuh:'PEMOHON PP UJIAN',jenis_borang:'penilai_berdaftar',
+  jenis_pengadil:'Penilai Pengadil',jenis_permohonan:'Pembaharuan Tahunan RA',
+  application_category:'penilai_berdaftar',application_queue:'pegawai_pembangunan',tahun_permohonan:2027,status:'Menunggu Admin',
   district_nama:'Persatuan Bolasepak Daerah Rompin',tarikh_hantar:'2026-11-20 16:26:34'};
 const writes=[],queries=[],checks=[];
 const server=createServer(async(req,res)=>{try{
@@ -76,10 +76,11 @@ try{
     row.status='Menunggu Admin';
     await send('Emulation.setDeviceMetricsOverride',{width,height:900,deviceScaleFactor:1,mobile:width<500});
     await navigate('/admin');await wait(`document.querySelector('app-admin-dashboard')?.textContent.includes('PEMOHON PP UJIAN')`);
-    const link="[...document.querySelectorAll('a')].find(a=>a.textContent.includes('Pegawai Pembangunan')&&a.href.includes('type=pp'))";
+    const link="[...document.querySelectorAll('a')].find(a=>a.textContent.includes('Permohonan PP')&&a.href.includes('type=pp'))";
     await wait(link);assert.ok((await ev(`${link}.href`)).includes('year=2027'));
     await ev(`${link}.click()`);await wait(`${host}?.textContent.includes('PEMOHON PP UJIAN')`);
     assert.ok(queries.some(q=>q.type==='pp'&&q.year==='2027'));
+    assert.ok(await ev(`[...${host}.querySelectorAll('p')].some(p=>p.textContent.includes('Pembaharuan Tahunan RA')&&p.getClientRects().length)`));
     await inspect('pp-list',width);
     assert.equal(await ev(`[...${host}.querySelectorAll('button')].some(b=>['Seminar','Ujian'].includes(b.textContent.trim())&&b.getClientRects().length)`),false);
     const decision=width<500?"[...document.querySelectorAll('app-admin-applications button')].find(b=>b.textContent.trim()==='Lulus/Tolak'&&b.getClientRects().length)"
@@ -88,14 +89,17 @@ try{
     await wait(`${host}?.textContent.includes('Diluluskan')&&!${host}.textContent.includes('Luluskan Permohonan')`);
     assert.deepEqual(writes.at(-1),{permohonan_id:604,action:'approve',notes:''});
     row.status='Menunggu Admin';await navigate('/admin/permohonan?type=pp');await wait(`${host}?.textContent.includes('PEMOHON PP UJIAN')`);
+    assert.equal(await ev('location.pathname'),'/admin/permohonan-pp');
     assert.equal(queries.at(-1).year,'2027','PP uses the annual session by default');
     await ev(`${decision}.click()`);await click('Tolak');
     await ev(`(()=>{const f=${host}.querySelector('textarea');f.value='Dokumen tidak lengkap';f.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     await inspect('pp-reject',width);await click('Tolak');
     await wait(`${host}?.textContent.includes('Ditolak')&&!${host}.textContent.includes('Tolak Permohonan')`);
     assert.deepEqual(writes.at(-1),{permohonan_id:604,action:'reject',notes:'Dokumen tidak lengkap'});
-    await click('Pengadil Berdaftar');await wait(`${host}?.textContent.includes('Tiada Rekod')`);
-    assert.equal(await ev(`${host}.textContent.includes('PEMOHON PP UJIAN')`),false);
+    for (const route of ['/admin/permohonan','/admin/permohonan-ra']) {
+      await navigate(route);await wait(`${host}?.textContent.includes('Tiada Rekod')`);
+      assert.equal(await ev(`${host}.textContent.includes('PEMOHON PP UJIAN')`),false);
+    }
   }
   await writeFile(path.join(out,'browser-checks.json'),JSON.stringify({checks,writes,queries},null,2));
   console.log('PP portal: desktop/phone dashboard link, annual tab, approve/reject and referee separation; zero WCAG AA violations or overflow.');

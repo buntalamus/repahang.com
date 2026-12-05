@@ -69,7 +69,7 @@ export class AdminApplicationsComponent implements OnInit {
 
   allTabs = [
     { key: 'berdaftar', label: 'Pengadil Berdaftar', group: 'pengadil' },
-    { key: 'pp', label: 'Pegawai Pembangunan', group: 'pengadil' },
+    { key: 'pp', label: 'Permohonan PP', group: 'pp' },
     { key: 'penilai', label: 'Penilai Pengadil Berdaftar', group: 'penilai' },
     { key: 'kelas3', label: 'Kelas III FAM', group: 'pengadil' },
     { key: 'kelas1', label: 'Ujian Kelas I FAM', group: 'pengadil' },
@@ -107,6 +107,11 @@ export class AdminApplicationsComponent implements OnInit {
     this.api.get<any>('admin-users.php').subscribe({
       next: (res) => { this.persatuanList = res.persatuan || []; },
     });
+  }
+
+  get pageTitle(): string {
+    if (this.group === 'pp') return 'Permohonan PP';
+    return this.group === 'penilai' ? 'Permohonan Penilai Pengadil' : 'Permohonan Pengadil';
   }
 
   loadApplications(): void {
@@ -165,9 +170,11 @@ export class AdminApplicationsComponent implements OnInit {
     return status === 'Diluluskan' ? 'text-emerald-700' : status === 'Ditolak' ? 'text-rose-700' : 'text-amber-700';
   }
 
-  /** The applicant's own form (R4 for Kelas III, R11 for Kelas I), opened for Admin review. */
-  formCopyUrl(app: any): string {
-    const type = this.activeTab === 'kelas1' ? 'ujian_kelas1' : 'kelas3_fam';
+  formCopyUrl(app: { id: number; jenis_borang?: string; application_category?: string }): string | null {
+    const type = this.activeTab === 'kelas1' ? 'ujian_kelas1'
+      : this.activeTab === 'kelas3' ? 'kelas3_fam'
+      : app.application_category === 'penilai_berdaftar' ? 'penilai_berdaftar' : app.jenis_borang;
+    if (type === undefined || type === 'pp_berdaftar') return null;
     return `${environment.apiUrl}/download-borang-pendaftaran.php?type=${type}&application_id=${app.id}`;
   }
 
@@ -239,7 +246,8 @@ export class AdminApplicationsComponent implements OnInit {
         (a.no_kp || '').includes(q) ||
         (a.email || a.emel || '').toLowerCase().includes(q) ||
         (a.daerah || '').toLowerCase().includes(q) ||
-        (a.district_nama || '').toLowerCase().includes(q)
+        (a.district_nama || '').toLowerCase().includes(q) ||
+        (this.activeTab === 'pp' && (a.jenis_permohonan || '').toLowerCase().includes(q))
       );
     }
     this.filtered = data;
@@ -387,8 +395,7 @@ export class AdminApplicationsComponent implements OnInit {
   }
 
   isAnnualRefereeApp(app: any): boolean {
-    return app.jenis_borang === 'pengadil_berdaftar' &&
-      !['Penilai Pengadil', 'Pegawai Pembangunan'].includes(app.jenis_pengadil);
+    return app.application_category === 'pengadil_berdaftar';
   }
 
   canRecordAnnualFitness(app: any): boolean {

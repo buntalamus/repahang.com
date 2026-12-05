@@ -1,7 +1,7 @@
 import { registeredReferees } from './registered-referees';
 import { refereeExamResult, refereeQualificationLabel, type RefereeFilterRow } from '../../shared/referee-filters';
 import { currentUser, json } from './auth';
-import { APPLICATION_CATEGORY_SQL } from './application-category';
+import { ADMIN_APPLICATION_LABEL_SQL, ADMIN_APPLICATION_QUEUE_SQL, APPLICATION_CATEGORY_SQL } from './application-category';
 import type { Env } from './types';
 
 type ExportRow = Record<string, string | number | null>;
@@ -75,13 +75,14 @@ export async function adminRefereeExport(request: Request, env: Env): Promise<Re
   if (params.get('type') === 'pp') {
     const result = await env.DB.prepare(`SELECT p.id,p.nama_penuh,p.no_kp,p.jenis_pengadil,
       p.tahun_permohonan,p.status_workflow,p.tarikh_hantar,p.emel,p.no_telefon,
+      ${ADMIN_APPLICATION_LABEL_SQL} AS jenis_permohonan,
       pb.nama_persatuan AS persatuan
       FROM permohonan p LEFT JOIN persatuan_bolasepak_daerah pb ON pb.id=p.persatuan_id
-      WHERE p.tahun_permohonan=? AND ${APPLICATION_CATEGORY_SQL} IN ('pegawai_pembangunan','pp_berdaftar')
+      WHERE p.tahun_permohonan=? AND (${ADMIN_APPLICATION_QUEUE_SQL})='pegawai_pembangunan'
       ORDER BY p.tarikh_hantar DESC,p.id DESC`).bind(year).all<ExportRow>();
-    return csv(['Bil','No. Permohonan','Nama Penuh','No. K/P','Jenis Pengadil','Sesi',
+    return csv(['Bil','No. Permohonan','Nama Penuh','No. K/P','Jenis Pengadil','Jenis Permohonan','Sesi',
       'Status Permohonan','Persatuan Bola Sepak Daerah','Tarikh Hantar','Emel','No. Telefon'],
-    result.results.map((r, i) => [i + 1,r.id,r.nama_penuh,r.no_kp,r.jenis_pengadil,
+    result.results.map((r, i) => [i + 1,r.id,r.nama_penuh,r.no_kp,r.jenis_pengadil,r.jenis_permohonan,
       r.tahun_permohonan,r.status_workflow,r.persatuan,r.tarikh_hantar,r.emel,r.no_telefon]),
     `permohonan-pegawai-pembangunan-${year}.csv`);
   }

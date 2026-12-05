@@ -5,7 +5,7 @@ import { buildEmailTemplate, emailButton, emailPara, baseUrl } from './php/email
 import { sendRefpahangEmail } from '../mail';
 import { notifyVerifierOfRecordChange } from './match-notify';
 import type { MatchSummary } from './match-notify';
-import { currentUser, json } from './auth';
+import { currentUser, json, REFEREE_CAPABILITY_SQL } from './auth';
 import { boundedJson } from './request';
 import type { Env } from './types';
 import { wroteRow } from './d1-changes';
@@ -201,12 +201,7 @@ async function addMatch(input: Record<string, unknown>, env: Env,
     env.DB.prepare('SELECT id,nama FROM districts WHERE id=?').bind(districtId)
       .first<{ id: number; nama: string }>(),
     env.DB.prepare(`SELECT u.id,u.nama_penuh,u.aktif,d.id AS official_district_id,
-      CASE WHEN u.role='Pengadil' OR (u.role='PP Daerah' AND
-        (u.jenis_pengadil IN ('Pengadil Negeri','Pengadil Kebangsaan','Kelas III FAM','Kelas I FAM')
-         OR EXISTS (SELECT 1 FROM permohonan ref WHERE ref.user_id=u.id
-           AND ref.jenis_borang='pengadil_berdaftar' AND ref.status='Approved'
-           AND COALESCE(ref.jenis_pengadil,'') NOT IN ('Penilai Pengadil','Pegawai Pembangunan'))))
-        THEN 1 ELSE 0 END AS can_referee
+      ${REFEREE_CAPABILITY_SQL} AS can_referee
       FROM users u
       LEFT JOIN persatuan_bolasepak_daerah b ON b.id=u.persatuan_id
       LEFT JOIN districts d ON d.nama=b.daerah

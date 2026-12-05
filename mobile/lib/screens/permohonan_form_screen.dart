@@ -40,7 +40,7 @@ const _kelas1 = AppForm('ujian_kelas1_fam', 'Ujian Kelas I FAM', 'Ujian pengadil
 
 /// Forms each role may submit (application-submit.ts).
 List<AppForm> appFormsFor(SessionUser user) => switch (user.role) {
-      'PP Daerah' => [if (user.canReferee) _berdaftar, _penilai, _kelas3, _kelas1],
+      'PP Daerah' => [if (user.canReferee) _berdaftar, if (user.canRa) _penilai, _kelas3, _kelas1],
       'Penilai' => const [_penilai],
       'Admin' => user.jenisPengadil == 'Penilai Pengadil' ? const [_penilai] : const [],
       _ => const [_berdaftar, _kelas3, _kelas1],

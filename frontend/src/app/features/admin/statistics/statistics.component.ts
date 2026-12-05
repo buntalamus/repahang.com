@@ -735,6 +735,7 @@ export class AdminStatisticsComponent implements OnInit, OnDestroy {
   applicationTypes = [
     { key: 'pengadil_berdaftar', label: 'Permohonan Pengadil Berdaftar', route: '/admin/permohonan', type: 'berdaftar' },
     { key: 'penilai_berdaftar', label: 'Permohonan Penilai Pengadil Berdaftar', route: '/admin/permohonan-ra', type: 'penilai' },
+    { key: 'pegawai_pembangunan', label: 'Permohonan PP', route: '/admin/permohonan-pp', type: 'pp' },
     { key: 'kelas3_fam', label: 'Permohonan Kelas III FAM', route: '/admin/permohonan', type: 'kelas3' },
     { key: 'ujian_kelas1_fam', label: 'Permohonan Kelas I FAM', route: '/admin/permohonan', type: 'kelas1' },
   ];

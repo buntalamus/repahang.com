@@ -104,14 +104,14 @@ try {
     await approvedOnly.xlsx.load(await blob.arrayBuffer());
     assert.equal(approvedOnly.getWorksheet('Senarai Saiz Baju').rowCount, 8);
     screen.statusFilter = 'all';
-    for (const [tab, type, label, size] of [
+    for (const [tab, type, label, size, formLabel = label] of [
       ['penilai', 'penilai_berdaftar', 'Penilai Pengadil Berdaftar', 'XXL'],
-      ['pp', 'pp_berdaftar', 'Pegawai Pembangunan', 'S'],
+      ['pp', 'penilai_berdaftar', 'Permohonan PP', 'S', 'Pembaharuan Tahunan RA'],
       ['kelas3', 'kelas3_fam', 'Kelas III FAM', ''],
       ['kelas1', 'ujian_kelas1_fam', 'Ujian Kelas I FAM', 'M'],
     ]) {
       screen.activeTab = tab;
-      screen.applications = [{ ...example, jenis_borang: type, jenis_permohonan: label, saiz_baju: size }];
+      screen.applications = [{ ...example, jenis_borang: type, jenis_permohonan: formLabel, saiz_baju: size }];
       screen.applyFilter();
       await screen.downloadShirtSizes();
       const otherTab = new Workbook();
@@ -120,7 +120,7 @@ try {
       assert.equal(otherTab.getWorksheet('Ringkasan Saiz').getCell('A1').value, `Saiz Baju · ${label} · 2027`);
       assert.equal(otherTab.getWorksheet('Ringkasan Saiz').getCell('C3').result, size ? 1 : 0);
       assert.equal(otherTab.getWorksheet('Senarai Saiz Baju').getCell('E2').value, size || 'Tiada Saiz');
-      assert.equal(otherTab.getWorksheet('Senarai Saiz Baju').getCell('H2').value, label);
+      assert.equal(otherTab.getWorksheet('Senarai Saiz Baju').getCell('H2').value, formLabel);
     }
     assert.equal(downloads.length, 6);
   } finally {
