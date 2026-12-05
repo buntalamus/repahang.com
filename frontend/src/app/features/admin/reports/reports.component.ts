@@ -5,12 +5,15 @@ import { ToastService } from '../../../core/services/toast.service';
 import { LoadingComponent } from '../../../shared/components/loading/loading.component';
 import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
 import { environment } from '../../../../environments/environment';
-import { forkJoin } from 'rxjs';
+import { forkJoin, type Subscription } from 'rxjs';
+import { ApplicantExportComponent } from '../applications/applicant-export.component';
+import { ApplicationPaymentComponent, type ApplicationPaymentReview } from '../applications/application-payment.component';
+import { PaymentSummaryComponent } from './payment-summary.component';
 
 @Component({
   selector: 'app-admin-reports',
   standalone: true,
-  imports: [FormsModule, LoadingComponent, PaginationComponent],
+  imports: [FormsModule, LoadingComponent, PaginationComponent, ApplicantExportComponent, ApplicationPaymentComponent, PaymentSummaryComponent],
   templateUrl: './reports.component.html',
 })
 export class AdminReportsComponent implements OnInit {
@@ -20,11 +23,15 @@ export class AdminReportsComponent implements OnInit {
   paged: any[] = [];
   statusFilter = 'all';
   yearFilter = String(new Date().getFullYear());
-  years = Array.from({ length: Math.max(new Date().getFullYear(), 2027) - 2023 }, (_, i) => 2024 + i);
+  private readonly latestYear = Math.max(new Date().getFullYear() + 1, 2027);
+  years = Array.from({ length: this.latestYear - 1999 }, (_, i) => this.latestYear - i);
+  paymentRefresh = 0;
+  private applicationsRequest?: Subscription;
   selectedCategory = 'berdaftar';
   applicationCategories = [
     { key: 'berdaftar', category: 'pengadil_berdaftar', label: 'Permohonan Pengadil Berdaftar', total: 0, pending: 0 },
     { key: 'penilai', category: 'penilai_berdaftar', label: 'Permohonan Penilai Pengadil Berdaftar', total: 0, pending: 0 },
+    { key: 'pp', category: 'pegawai_pembangunan', label: 'Permohonan PP', total: 0, pending: 0 },
     { key: 'kelas3', category: 'kelas3_fam', label: 'Permohonan Kelas III FAM', total: 0, pending: 0 },
     { key: 'kelas1', category: 'ujian_kelas1_fam', label: 'Permohonan Kelas I FAM', total: 0, pending: 0 },
   ];
@@ -60,8 +67,11 @@ export class AdminReportsComponent implements OnInit {
   }
 
   loadApplications(): void {
+    this.applicationsRequest?.unsubscribe();
     this.loading = true;
-    forkJoin({
+    this.applications = [];
+    this.applyFilter();
+    this.applicationsRequest = forkJoin({
       applications: this.api.get<any>('admin-applications.php', {
         type: this.selectedCategory, year: this.yearFilter, status: 'all',
       }),
@@ -82,6 +92,14 @@ export class AdminReportsComponent implements OnInit {
       },
       error: () => (this.loading = false),
     });
+  }
+
+  applyPayment({ id, review }: { id: number; review: ApplicationPaymentReview }): void {
+    const update = (app: { id: number }) => app.id === id ? { ...app, ...review } : app;
+    this.applications = this.applications.map(update);
+    this.filtered = this.filtered.map(update);
+    this.updatePaged();
+    this.paymentRefresh++;
   }
 
   applyFilter(): void {
@@ -178,7 +196,8 @@ export class AdminReportsComponent implements OnInit {
 
   downloadForm(app: any): void {
     const category = app.application_category || app.jenis_borang;
-    const type = category === 'ujian_kelas1_fam' ? 'ujian_kelas1' : category;
+    const type = category === 'ujian_kelas1_fam' ? 'ujian_kelas1'
+      : category === 'pegawai_pembangunan' ? 'pengadil_berdaftar' : category;
     const params = new URLSearchParams({ type, application_id: String(app.permohonan_id || app.id) });
     window.open(`${environment.apiUrl}/download-borang-pendaftaran.php?${params}`, '_blank');
   }

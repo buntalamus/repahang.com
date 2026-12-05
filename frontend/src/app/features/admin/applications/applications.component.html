@@ -14,10 +14,7 @@
         <span class="material-symbols-outlined text-lg" aria-hidden="true">checkroom</span>
         {{ exportingShirtSizes() ? 'Menjana fail...' : 'Eksport Saiz Baju' }}
       </button>
-      <button type="button" (click)="downloadExcel()" class="inline-flex items-center px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-medium rounded-lg transition-colors shadow-sm gap-2">
-        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
-        Muat Turun Excel
-      </button>
+      <app-applicant-export [applicants]="filtered" [year]="yearFilter" [category]="activeTabLabel" />
     </div>
   </div>
 
@@ -270,7 +267,7 @@
                         </div>
                       </div>
                       <div class="flex flex-wrap items-center gap-4 mt-4 pt-4 border-t border-gray-200">
-                                @if (app.url_resit) {
+                        @if (app.url_resit) {
                           <a [href]="app.url_resit" target="_blank" rel="noopener" class="inline-flex items-center gap-1.5 text-xs font-medium text-blue-600 hover:text-blue-800 hover:underline">
                             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
                             Lihat Resit Bayaran
@@ -338,6 +335,7 @@
                         }
                       </div>
                     }
+                    <app-application-payment class="block mt-4" [application]="app" (saved)="applyPayment($event)" />
                   </div>
                 </td>
               </tr>
@@ -457,9 +455,6 @@
                 <p class="text-xs text-gray-700">{{ app.district_nama || '-' }}</p>
               </div>
               <div class="flex flex-wrap items-center gap-3 pt-2">
-                @if (app.payment_amount) {
-                          <span class="text-xs text-gray-600">Bayaran: <span class="font-semibold text-gray-700">RM{{ app.payment_amount }}</span></span>
-                        }
                 @if (app.url_resit) {
                   <a [href]="app.url_resit" target="_blank" rel="noopener" class="inline-flex items-center gap-1 text-xs font-medium text-blue-600">
                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
@@ -496,9 +491,6 @@
                 <p class="text-xs text-gray-700">{{ app.nama_waris || '-' }} @if (app.hubungan_waris) { ({{ app.hubungan_waris }}) } @if (app.telefon_waris) { — {{ app.telefon_waris }} }</p>
               </div>
               <div class="flex flex-wrap items-center gap-3 pt-2">
-                @if (app.payment_amount) {
-                  <span class="text-xs text-gray-600">Bayaran: <span class="font-semibold text-gray-700">RM{{ app.payment_amount }}</span></span>
-                }
                 @if (app.url_resit) {
                   <a [href]="app.url_resit" target="_blank" rel="noopener" class="inline-flex items-center gap-1 text-xs font-medium text-blue-600">
                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
@@ -513,6 +505,7 @@
                 }
               </div>
             }
+            <app-application-payment class="block pt-2" [application]="app" (saved)="applyPayment($event)" />
           </div>
         }
 

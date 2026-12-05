@@ -43,6 +43,7 @@ import { districtApplications } from './district-applications';
 import { districtReferees } from './district-referees';
 import { refereeProfile } from './profile';
 import { adminApplications, applicationHistory, applicationSettings, deleteApplication } from './applications';
+import { adminApplicationPayments } from './application-payments';
 import { announcements, notifications } from './notifications';
 import { activeReferees, ownApplications, refereeMatches } from './referee';
 import { refereeGrades } from './referee-grades';
@@ -194,6 +195,7 @@ async function api(request: Request, env: Env, pathname: string, ctx: ExecutionC
     ? assessmentDraft(request,env,'session') : request.method === 'PUT'
       ? submitAssessmentRequest(request,env) : assessmentReports(request, env);
   if (pathname === '/api/statistics.php') return statistics(request, env);
+  if (pathname === '/api/admin-application-payments.php') return adminApplicationPayments(request, env);
   if (pathname === '/api/download-referees-excel.php') return adminRefereeExport(request, env);
   if (pathname === '/api/pp-export-referees.php') return districtRefereeExport(request, env);
   if (pathname === '/api/jadual-upload.php') return scheduleUpload(request, env);

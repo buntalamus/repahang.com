@@ -10,11 +10,14 @@ import { PaginationComponent } from '../../../shared/components/pagination/pagin
 import { environment } from '../../../../environments/environment';
 import { FamClassOneExportComponent } from './fam-class-one-export.component';
 import type { ShirtSizeApplication } from './shirt-size-workbook';
+import { ApplicantExportComponent } from './applicant-export.component';
+import { ApplicationPaymentComponent, type ApplicationPaymentReview } from './application-payment.component';
 
 @Component({
   selector: 'app-admin-applications',
   standalone: true,
-  imports: [CommonModule, FormsModule, LoadingComponent, PaginationComponent, FamClassOneExportComponent],
+  imports: [CommonModule, FormsModule, LoadingComponent, PaginationComponent, FamClassOneExportComponent,
+    ApplicantExportComponent, ApplicationPaymentComponent],
   templateUrl: './applications.component.html',
 })
 export class AdminApplicationsComponent implements OnInit {
@@ -537,8 +540,15 @@ export class AdminApplicationsComponent implements OnInit {
     this.deleteTargetName = '';
   }
 
-  downloadExcel(): void {
-    window.open(`${environment.apiUrl}/download-referees-excel.php?type=${this.activeTab}&year=${this.yearFilter}`, '_blank');
+  get activeTabLabel(): string {
+    return this.tabs.find(tab => tab.key === this.activeTab)?.label ?? 'Permohonan';
+  }
+
+  applyPayment({ id, review }: { id: number; review: ApplicationPaymentReview }): void {
+    const update = (app: { id: number }) => app.id === id ? { ...app, ...review } : app;
+    this.applications = this.applications.map(update);
+    this.filtered = this.filtered.map(update);
+    this.updatePaged();
   }
 
   async downloadShirtSizes(): Promise<void> {

@@ -11,6 +11,7 @@ import { ADMIN_APPLICATION_LABEL_SQL, ADMIN_APPLICATION_QUEUE_SQL, APPLICATION_C
 import { sessionYears, windowYears } from './application-year';
 import { applicationWindow, klToday } from './application-window';
 import { sendApplicationReceipt, type FormType } from './application-submit';
+import { APPLICATION_PAYMENT_JOIN } from './application-payments';
 
 const APPLICATION_TYPES: Record<string, string> = {
   berdaftar: 'pengadil_berdaftar',
@@ -154,7 +155,11 @@ export async function adminApplications(request: Request, env: Env): Promise<Res
            COALESCE(NULLIF(p.url_gambar_profil,''),u.url_gambar_profil) AS url_gambar_profil,
            p.no_kp, p.saiz_baju, p.alamat1, p.alamat2, p.poskod, p.daerah,
            p.negeri, p.status_kerja, p.jawatan, p.nama_majikan,
-           p.nama_waris, p.hubungan_waris, p.telefon_waris, p.url_resit, p.payment_amount,
+           p.nama_waris, p.hubungan_waris, p.telefon_waris,
+           COALESCE(NULLIF(TRIM(p.url_resit),''), NULLIF(TRIM(p.payment_receipt_url),'')) AS url_resit,
+           p.payment_amount, pay.id AS payment_review_id, pay.amount_sen AS payment_received_sen,
+           pay.paid_on AS payment_paid_on,
+           CASE WHEN pay.amount_sen IS NOT NULL THEN pay.reviewed_at END AS payment_reviewed_at,
            penilai_det.jenis_penilai AS penilai_jenis,
            penilai_det.tahun_pengalaman AS penilai_tahun_pengalaman,
            penilai_det.kelayakan AS penilai_kelayakan,
@@ -163,6 +168,7 @@ export async function adminApplications(request: Request, env: Env): Promise<Res
            pb.nama_persatuan AS district_nama, u.email AS user_email,
            (SELECT COUNT(*) FROM perlawanan pl WHERE pl.permohonan_id=p.id) AS total_matches
     FROM permohonan p
+    ${APPLICATION_PAYMENT_JOIN}
     LEFT JOIN users u ON u.id=p.user_id
     LEFT JOIN persatuan_bolasepak_daerah pb ON pb.id=p.persatuan_id
     LEFT JOIN penilai_permohonan penilai_det ON penilai_det.permohonan_id=p.id

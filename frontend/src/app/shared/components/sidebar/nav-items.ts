@@ -12,6 +12,7 @@ export const ADMIN_NAV: NavItem[] = [
     { label: 'Permohonan Pengadil', icon: 'description', route: '/admin/permohonan' },
     { label: 'Permohonan Penilai', icon: 'rate_review', route: '/admin/permohonan-ra' },
     { label: 'Permohonan PP', icon: 'admin_panel_settings', route: '/admin/permohonan-pp' },
+    { label: 'Laporan Bayaran', icon: 'payments', route: '/admin/laporan' },
   ] },
   { label: 'Pengadil & Pegawai', icon: 'groups', children: [
     { label: 'Pengadil Berdaftar', icon: 'people', route: '/admin/pengadil-berdaftar' },
