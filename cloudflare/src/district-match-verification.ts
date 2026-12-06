@@ -4,6 +4,7 @@ import type { MatchDecision } from './match-notify';
 import { boundedJson } from './request';
 import type { Env } from './types';
 import { conflictSummary, findMatchConflicts, recordKey, type MatchRecord } from './match-conflicts';
+import { adminMatchAudienceSql, adminMatchReviewSql } from './match-review-scope';
 
 function idOf(value: unknown): number | null {
   if (typeof value !== 'number' && typeof value !== 'string') return null;
@@ -12,14 +13,17 @@ function idOf(value: unknown): number | null {
   return Number.isSafeInteger(number) ? number : null;
 }
 
-type ScopedMatch = MatchRecord & { jenis: string | null; daerah_perlawanan_id: number | null };
+type ScopedMatch = MatchRecord & { jenis: string | null; daerah_perlawanan_id: number | null; admin_review_required?: number };
 const pending = (status: unknown) => !status || status === 'Belum Disahkan';
+const waiting = "(p.status_pp IS NULL OR p.status_pp='' OR p.status_pp='Belum Disahkan')";
+const adminReview = adminMatchReviewSql('p');
 
 function scope(persatuanId: number, districtId: number): { sql: string; params: number[] } {
   return {
-    sql: `((p.match_group_id IS NOT NULL AND p.daerah_perlawanan_id=?)
-      OR (p.match_group_id IS NULL AND u.persatuan_id=? AND u.role='Pengadil'))`,
-    params: [districtId, persatuanId],
+    sql: `(p.origin_record_id IS NULL AND ((p.match_group_id IS NOT NULL AND p.daerah_perlawanan_id=?)
+      OR (p.match_group_id IS NULL AND u.persatuan_id=? AND u.role='Pengadil')
+      OR ${adminMatchAudienceSql('p', '?')}))`,
+    params: [districtId, persatuanId, districtId],
   };
 }
 
@@ -28,7 +32,10 @@ async function list(request: Request, env: Env, persatuanId: number, districtId:
   const page = Math.max(1, Math.min(100_000, Number(query.get('page')) || 1));
   const perPage = Math.max(1, Math.min(100, Number(query.get('per_page')) || 20));
   const status = query.get('status') ?? '';
-  const condition = status === 'pending' ? " AND (p.status_pp IS NULL OR p.status_pp='' OR p.status_pp='Belum Disahkan')"
+  // Doubtful (Meragukan) lists the waiting matches that duplicate or clash with another record.
+  const waitingOnly = status === 'pending' || status === 'doubtful';
+  const condition = waitingOnly ? ` AND ${waiting} AND NOT ${adminReview}`
+    : status === 'admin_review' ? ` AND ${waiting} AND ${adminReview}`
     : status === 'verified' ? " AND p.status_pp='Disahkan'"
       : status === 'rejected' ? " AND p.status_pp='Tidak Disahkan'" : '';
   const access = scope(persatuanId, districtId);
@@ -43,9 +50,10 @@ async function list(request: Request, env: Env, persatuanId: number, districtId:
     p.skor_ht_home,p.skor_ht_away,p.skor_ft_home,p.skor_ft_away,
     p.skor_et_home,p.skor_et_away,p.skor_ps_home,p.skor_ps_away,p.cuaca,
     d.nama AS daerah_perlawanan_nama,u.id AS pengadil_id,
-    u.nama_penuh AS pengadil_nama,u.no_ic AS pengadil_ic,u.jenis_pengadil,
-    sub.nama_penuh AS submitter_name
+    u.nama_penuh AS pengadil_nama,u.no_ic AS pengadil_ic,u.jenis_pengadil,b.daerah AS daerah_pengadil,
+    sub.nama_penuh AS submitter_name,${adminReview} AS admin_review_required
     FROM perlawanan p JOIN users u ON u.id=p.user_id
+    LEFT JOIN persatuan_bolasepak_daerah b ON b.id=u.persatuan_id
     LEFT JOIN users sub ON sub.id=p.submitted_by
     LEFT JOIN districts d ON d.id=p.daerah_perlawanan_id
     WHERE ${access.sql}${condition} ORDER BY p.tarikh DESC,p.match_group_id,p.id`)
@@ -55,38 +63,52 @@ async function list(request: Request, env: Env, persatuanId: number, districtId:
     const key = row.match_group_id ? `g:${row.match_group_id}` : `s:${row.id}`;
     let group = grouped.get(key);
     if (!group) {
-      group = { ...row, id: Number(row.id), is_grouped: row.match_group_id !== null, officials: [] };
+      group = { ...row, id: Number(row.id), is_grouped: row.match_group_id !== null,
+        admin_review_required: Boolean(row.admin_review_required), officials: [] };
       delete group.pengadil_id;
       delete group.pengadil_nama;
       delete group.pengadil_ic;
       delete group.jenis_pengadil;
+      delete group.daerah_pengadil;
       delete group.jawatan;
       grouped.set(key, group);
     }
     (group.officials as Record<string, unknown>[]).push({
       id: Number(row.id),user_id: Number(row.pengadil_id),nama: row.pengadil_nama,
-      no_ic: row.pengadil_ic,jenis_pengadil: row.jenis_pengadil,jawatan: row.jawatan,
+      no_ic: row.admin_review_required ? null : row.pengadil_ic,jenis_pengadil: row.jenis_pengadil,jawatan: row.jawatan,
+      daerah: row.daerah_pengadil,
     });
   }
   const stats = await env.DB.prepare(`SELECT
     COUNT(DISTINCT COALESCE(p.match_group_id,'single_' || p.id)) AS total,
-    COUNT(DISTINCT CASE WHEN p.status_pp IS NULL OR p.status_pp='' OR p.status_pp='Belum Disahkan'
+    COUNT(DISTINCT CASE WHEN ${waiting} AND NOT ${adminReview}
       THEN COALESCE(p.match_group_id,'single_' || p.id) END) AS pending,
+    COUNT(DISTINCT CASE WHEN ${waiting} AND ${adminReview} THEN p.match_group_id END) AS admin_pending,
     COUNT(DISTINCT CASE WHEN p.status_pp='Disahkan' THEN COALESCE(p.match_group_id,'single_' || p.id) END) AS verified,
     COUNT(DISTINCT CASE WHEN p.status_pp='Tidak Disahkan' THEN COALESCE(p.match_group_id,'single_' || p.id) END) AS rejected
     FROM perlawanan p JOIN users u ON u.id=p.user_id WHERE ${access.sql}`)
-    .bind(...access.params).first();
+    .bind(...access.params).first<Record<string, unknown>>();
   // Doubtful records are flagged while they wait for verification.
-  const waiting: MatchRecord[] = rows.results.filter((row) => pending(row.status_pp)).map((row) => ({
+  const pendingRecords: MatchRecord[] = rows.results.filter((row) => pending(row.status_pp) && !row.admin_review_required).map((row) => ({
     id: Number(row.id), user_id: Number(row.pengadil_id), tarikh: String(row.tarikh),
     masa: row.masa as string | null, tempat: row.tempat as string | null,
     home_team: row.home_team as string | null, away_team: row.away_team as string | null,
     match_group_id: row.match_group_id as string | null }));
-  const conflicts = await findMatchConflicts(env, waiting);
+  const conflicts = await findMatchConflicts(env, pendingRecords);
   for (const [key, group] of grouped) group.pertindihan = conflicts.get(key) ?? [];
-  const all = [...grouped.values()];
+  let doubtful = conflicts.size;
+  if (!waitingOnly) {
+    // The list holds other statuses too, so count the doubtful waiting matches separately.
+    const pendingRows = await env.DB.prepare(`SELECT p.id,p.user_id,p.tarikh,p.masa,p.tempat,p.home_team,
+        p.away_team,p.match_group_id FROM perlawanan p JOIN users u ON u.id=p.user_id
+      WHERE ${access.sql} AND ${waiting} AND NOT ${adminReview}`)
+      .bind(...access.params).all<MatchRecord>();
+    doubtful = (await findMatchConflicts(env, pendingRows.results)).size;
+  }
+  const all = [...grouped.values()].filter((group) =>
+    status !== 'doubtful' || (group.pertindihan as unknown[]).length > 0);
   return json({ error: false, matches: all.slice((page - 1) * perPage, page * perPage),
-    statistics: stats,pagination: { page,per_page: perPage,
+    statistics: { ...stats, doubtful },pagination: { page,per_page: perPage,
       total_pages: Math.ceil(all.length / perPage),total_items: all.length } });
 }
 
@@ -118,25 +140,32 @@ async function change(request: Request, env: Env, userId: number,
   let params: (string | number)[];
   if (grouped) {
     const groupId = input.match_group_id as string;
-    const found = await env.DB.prepare(`SELECT id,user_id,tarikh,masa,tempat,jenis,home_team,away_team,
-      daerah_perlawanan_id,match_group_id FROM perlawanan WHERE match_group_id=?`).bind(groupId).all<ScopedMatch>();
+    const found = await env.DB.prepare(`SELECT p.id,p.user_id,p.tarikh,p.masa,p.tempat,p.jenis,p.home_team,p.away_team,
+      p.daerah_perlawanan_id,p.match_group_id,${adminReview} AS admin_review_required
+      FROM perlawanan p WHERE p.match_group_id=? AND p.origin_record_id IS NULL`).bind(groupId).all<ScopedMatch>();
     rows = found.results;
+    if (rows[0]?.admin_review_required) {
+      const hasAudience = await env.DB.prepare('SELECT 1 FROM match_admin_review_districts WHERE match_group_id=? AND district_id=?')
+        .bind(groupId, districtId).first();
+      if (hasAudience) return json({ error: true, message: 'Rekod rentas daerah ini hanya boleh diproses oleh Admin.' }, 403);
+      return json({ error: true, message: 'Perlawanan tidak dijumpai atau bukan dalam daerah anda.' }, 404);
+    }
     // A group must be wholly within the PP's district. This prevents an
     // accidental partial decision or a guessed group ID crossing a boundary.
     if (!rows.length || !districtId || rows.some((row) => row.daerah_perlawanan_id !== districtId)) {
       return json({ error: true, message: 'Perlawanan tidak dijumpai atau bukan dalam daerah anda.' }, 404);
     }
-    where = 'match_group_id=? AND daerah_perlawanan_id=?';
+    where = `match_group_id=? AND daerah_perlawanan_id=? AND origin_record_id IS NULL AND NOT ${adminMatchReviewSql('perlawanan')}`;
     params = [groupId, districtId];
   } else {
     const found = await env.DB.prepare(`SELECT p.id,p.user_id,p.tarikh,p.masa,p.tempat,p.jenis,p.home_team,p.away_team,
       p.daerah_perlawanan_id,p.match_group_id
       FROM perlawanan p JOIN users u ON u.id=p.user_id
-      WHERE p.id=? AND p.match_group_id IS NULL AND u.persatuan_id=? AND u.role='Pengadil'`)
+      WHERE p.id=? AND p.origin_record_id IS NULL AND p.match_group_id IS NULL AND u.persatuan_id=? AND u.role='Pengadil'`)
       .bind(matchId, persatuanId).all<ScopedMatch>();
     rows = found.results;
     if (!rows.length) return json({ error: true, message: 'Perlawanan tidak dijumpai atau bukan dalam daerah anda.' }, 404);
-    where = `id=? AND match_group_id IS NULL AND EXISTS(
+    where = `id=? AND origin_record_id IS NULL AND match_group_id IS NULL AND EXISTS(
       SELECT 1 FROM users u WHERE u.id=perlawanan.user_id AND u.persatuan_id=? AND u.role='Pengadil')`;
     params = [matchId!, persatuanId];
   }

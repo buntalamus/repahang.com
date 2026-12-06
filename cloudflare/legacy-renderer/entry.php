@@ -95,6 +95,7 @@ function originalAssessment(array $p): string {
 function originalSchedule(array $p): string {
     $kejohanan=$p['document']['kejohanan'];$pengesahan=$p['document']['pengesahan'];
     $regionLabel=$p['document']['region_label'];$generatedBy=$p['printedBy'];
+    $sourceLabel=$p['document']['source_label'] ?? '';
     $JAWATAN_SHORT=['Pengadil'=>'R','Penolong Pengadil 1'=>'AR1','Penolong Pengadil 2'=>'AR2','Pegawai ke4'=>'P4','Penilai Pengadil'=>'RA'];
     $JAWATAN_LIST=array_keys($JAWATAN_SHORT);$jadualList=$p['document']['jadual'];$assignmentMap=[];
     foreach ($jadualList as $match) foreach (($match['assignments'] ?? []) as $role=>$assignment) if ($assignment) $assignmentMap[$match['id']][$role]=$assignment;

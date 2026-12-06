@@ -1,6 +1,9 @@
 import { currentUser, json, type SessionUser } from './auth';
+import { publishedAppointmentSql } from './appointment-publication';
 import { APPLICATION_CATEGORY_SQL, countApplicationRows } from './application-category';
 import type { Env } from './types';
+import { c13Links } from './c13-links';
+import { adminMatchReviewSql } from './match-review-scope';
 
 type Row = Record<string, string | number | null>;
 const dateNow = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Kuala_Lumpur',
@@ -28,8 +31,11 @@ export async function portalDashboard(request: Request, env: Env): Promise<Respo
     return json({ error: true, message: 'Tahun tidak sah.' }, 422);
   }
   const year = Number(rawYear);
-  const data = view === 'pp' ? await districtData(env, user, year) : await personalData(env, user, year, view === 'ra');
-  return json({ error: false, data: { ...data, view, year, updated_at: dateNow(),
+  const [data,reports]=await Promise.all([
+    view === 'pp' ? districtData(env, user, year) : personalData(env, user, year, view === 'ra'),
+    c13Links(env,user.id),
+  ]);
+  return json({ error: false, data: { ...data, c13:[...reports.values()], view, year, updated_at: dateNow(),
     name: user.nama_penuh, district: user.persatuan_nama,
     can_ra: user.can_ra === 1, can_referee: user.can_referee === 1 } });
 }
@@ -40,9 +46,10 @@ async function districtData(env: Env, user: SessionUser, year: number) {
     ON b.daerah=d.nama WHERE b.id=?`).bind(pid).first<{ id: number }>();
   const [records, applications, referees, review, upcoming, announcements] = await Promise.all([
     env.DB.prepare(`SELECT p.id,p.match_group_id,p.lantikan_id,a.jadual_id,p.tarikh,p.status_pp,
+      ${adminMatchReviewSql('p')} AS admin_review_required,
       u.id AS user_id,u.nama_penuh,u.role AS user_role FROM perlawanan p JOIN users u ON u.id=p.user_id
       LEFT JOIN lantikan_pengadil a ON a.id=p.lantikan_id
-      WHERE substr(p.tarikh,1,4)=? AND ((p.match_group_id IS NOT NULL AND p.daerah_perlawanan_id=?)
+      WHERE p.origin_record_id IS NULL AND substr(p.tarikh,1,4)=? AND ((p.match_group_id IS NOT NULL AND p.daerah_perlawanan_id=?)
         OR (p.match_group_id IS NULL AND u.persatuan_id=? AND u.role IN ('Pengadil','PP Daerah')))`)
       .bind(String(year), district?.id ?? 0, pid).all<Row>(),
     env.DB.prepare(`SELECT ${APPLICATION_CATEGORY_SQL} AS application_category,p.status,p.status_workflow,p.workflow_status
@@ -67,6 +74,7 @@ async function districtData(env: Env, user: SessionUser, year: number) {
       JOIN lantikan_pengadil a ON a.jadual_id=j.id
       LEFT JOIN users u ON u.id=a.pengadil_id LEFT JOIN pengadil_luar pl ON pl.id=a.pengadil_luar_id
       WHERE a.status IN ('Diterima','Belum Jawab') AND j.status NOT IN ('Dibatalkan','Ditangguhkan')
+        AND ${publishedAppointmentSql('a')}
         AND (j.tarikh>? OR (j.tarikh=? AND COALESCE(NULLIF(j.masa,''),'23:59:59')>=?))
         AND (k.lantikan_persatuan_id=? OR u.persatuan_id=?)
       GROUP BY j.id ORDER BY j.tarikh,j.masa,j.id LIMIT 6`)
@@ -98,7 +106,8 @@ async function districtData(env: Env, user: SessionUser, year: number) {
     records: records.results.length, verified: records.results.filter(r => r.status_pp === 'Disahkan').length,
     pending: records.results.filter(r => pending(r.status_pp)).length,
     rejected: records.results.filter(r => r.status_pp === 'Tidak Disahkan').length,
-    pending_units: new Set(records.results.filter(r => pending(r.status_pp) && (r.match_group_id || r.user_role === 'Pengadil')).map(r => r.match_group_id ? `group:${r.match_group_id}` : `row:${r.id}`)).size,
+    pending_units: new Set(records.results.filter(r => pending(r.status_pp) && !r.admin_review_required
+      && (r.match_group_id || r.user_role === 'Pengadil')).map(r => r.match_group_id ? `group:${r.match_group_id}` : `row:${r.id}`)).size,
     match_units: groups.size, identified_matches: groups.size - legacy, legacy_records: legacy,
     review_applications: num(review?.total) };
   return { totals, monthly, applications: countApplicationRows(applications.results),
@@ -113,7 +122,8 @@ async function personalData(env: Env, user: SessionUser, year: number, ra: boole
       j.tarikh AS date,j.masa AS time,j.tempat AS subtitle,k.nama AS tournament,k.jenis_kejohanan,
       j.pasukan_home||' lwn '||j.pasukan_away AS title,j.status AS match_status
       FROM lantikan_pengadil a JOIN jadual_perlawanan j ON j.id=a.jadual_id JOIN kejohanan k ON k.id=j.kejohanan_id
-      WHERE a.pengadil_id=? AND (?=0 OR a.jawatan='Penilai Pengadil') ORDER BY j.tarikh,j.masa,a.id`)
+      WHERE a.pengadil_id=? AND ${publishedAppointmentSql('a')}
+        AND (?=0 OR a.jawatan='Penilai Pengadil') ORDER BY j.tarikh,j.masa,a.id`)
       .bind(user.id, ra ? 1 : 0).all<Row>(),
     ra ? env.DB.prepare(`SELECT r.id,r.lantikan_id,r.status,j.tarikh AS date,j.masa AS time,
       j.pasukan_home||' lwn '||j.pasukan_away AS title,k.nama AS tournament,r.tarikh_hantar,r.tarikh_sahkan
@@ -139,7 +149,7 @@ async function personalData(env: Env, user: SessionUser, year: number, ra: boole
   const today = dateNow().slice(0, 10), time = dateNow().slice(11);
   const active = assignments.results.filter(a => ['Diterima', 'Belum Jawab'].includes(String(a.status)) &&
     !['Dibatalkan', 'Ditangguhkan'].includes(String(a.match_status)));
-  const response = active.filter(a => a.status === 'Belum Jawab' && num(a.notif_hantar) === 1);
+  const response = active.filter(a => a.status === 'Belum Jawab');
   const upcoming = active.filter(a => String(a.date) > today || (a.date === today && String(a.time || '23:59:59') >= time));
   const selected = assignments.results.filter(a => String(a.date).startsWith(String(year)));
   const reportByAssignment = new Map(reports.results.map(r => [num(r.lantikan_id), r]));

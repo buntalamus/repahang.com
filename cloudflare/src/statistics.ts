@@ -2,9 +2,12 @@ import { currentUser, json } from './auth';
 import type { Env } from './types';
 import { eligibilityLists } from './application-eligibility';
 import { APPLICATION_CATEGORY_SQL, applicationStatus, countApplicationRows } from './application-category';
+import { KUP_POSITIONS } from './php/lantikan-helper';
+import { identifiedMatchKeySql } from './recorded-match-key';
 
 type Row = Record<string, unknown>;
 type Counts = Record<string, number>;
+const RECORD_KUP_ROLES = new Set([...KUP_POSITIONS.map(role => role.toLowerCase()), 'pengadil ke-4', 'pegawai keempat']);
 
 function count(map: Counts, key: unknown): void {
   // PHP's ?? substitutes only NULL; an empty string is a distinct key.
@@ -94,10 +97,10 @@ export async function statistics(request: Request, env: Env): Promise<Response> 
           ORDER BY f.id DESC LIMIT 1) END AS fitness_status
       FROM permohonan p LEFT JOIN persatuan_bolasepak_daerah pb ON pb.id=p.persatuan_id
       WHERE p.tahun_permohonan=?`).bind(year).all<Row>(),
-    env.DB.prepare(`SELECT p.id,p.match_group_id,p.user_id,p.jawatan,p.tarikh,p.masa,
-        p.tempat,p.jenis,p.nama_kejohanan,p.home_team,p.away_team,u.nama_penuh
+    env.DB.prepare(`SELECT p.id,p.user_id,p.jawatan,u.nama_penuh,${identifiedMatchKeySql('p', 'lp')} AS match_key
       FROM perlawanan p JOIN users u ON u.id=p.user_id
-      WHERE substr(p.tarikh,1,4)=? ORDER BY p.id`).bind(yearText).all<Row>(),
+      LEFT JOIN lantikan_pengadil lp ON lp.id=p.lantikan_id
+      WHERE p.origin_record_id IS NULL AND substr(p.tarikh,1,4)=? ORDER BY p.id`).bind(yearText).all<Row>(),
     env.DB.prepare(`SELECT p.jenis_borang,p.jenis_permohonan,p.status_ujian,p.workflow_status,
       p.tarikh_hantar,p.daerah,pb.nama_persatuan
       FROM permohonan p LEFT JOIN persatuan_bolasepak_daerah pb ON pb.id=p.persatuan_id
@@ -154,7 +157,7 @@ export async function statistics(request: Request, env: Env): Promise<Response> 
       SUM(CASE WHEN pr.status_pp='Disahkan' THEN 1 ELSE 0 END) AS disahkan
       FROM perlawanan pr JOIN users u ON u.id=pr.user_id
       LEFT JOIN persatuan_bolasepak_daerah pb ON pb.id=u.persatuan_id
-      WHERE substr(pr.tarikh,1,4)=?
+      WHERE pr.origin_record_id IS NULL AND substr(pr.tarikh,1,4)=?
       GROUP BY pb.daerah,u.id,u.nama_penuh ORDER BY daerah,total DESC`)
       .bind(yearText).all<Row>(),
     env.DB.prepare(`SELECT k.nama,k.status,k.anjuran,COUNT(jp.id) AS jum_perlawanan,
@@ -240,26 +243,31 @@ export async function statistics(request: Request, env: Env): Promise<Response> 
 
   const uniqueMatches = new Set<string>();
   const leadMatchCount = new Map<number, { name: string; count: number }>();
+  const kupMatches = new Map<number, { name: string; keys: Set<string> }>();
+  let legacyRecords = 0;
   for (const match of matches.results) {
-    // A group id represents one match with several officials. Older records
-    // have no group id, so include teams and kick-off time in the fallback.
-    const group = String(match.match_group_id ?? '').trim();
-    const detail = [match.tarikh, match.masa, match.tempat, match.jenis,
-      match.nama_kejohanan, match.home_team, match.away_team]
-      .map((value) => String(value ?? '').trim().toLowerCase()).join('|');
-    uniqueMatches.add(group ? `group:${group}` : detail.replaceAll('|', '')
-      ? `detail:${detail}` : `row:${match.id}`);
+    const key = typeof match.match_key === 'string' ? match.match_key : null;
+    if (key) uniqueMatches.add(key);
+    else legacyRecords++;
     const id = number(match.user_id);
     const name = String(match.nama_penuh ?? 'Tidak Dinyatakan');
+    if (RECORD_KUP_ROLES.has(String(match.jawatan ?? '').trim().toLowerCase())) {
+      const official = kupMatches.get(id) ?? { name, keys: new Set<string>() };
+      official.keys.add(key ?? `s:${match.id}`);
+      kupMatches.set(id, official);
+    }
     if (match.jawatan === 'Pengadil') {
       const lead = leadMatchCount.get(id) ?? { name, count: 0 };
       lead.count++; leadMatchCount.set(id, lead);
     }
   }
   const topPengadil = [...leadMatchCount.values()].sort((a, b) => b.count - a.count).slice(0, 10);
+  const topKup = [...kupMatches].map(([id, { name, keys }]) => ({ id, name, count: keys.size }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name) || a.id - b.id).slice(0, 10);
   const mostActive = topPengadil[0] ?? { name: null, count: 0 };
   const matchStats = {
-    uniqueMatches: uniqueMatches.size, total: matches.results.length,
+    uniqueMatches: uniqueMatches.size, total: matches.results.length, legacyRecords,
+    topKup, kupUniqueCount: kupMatches.size,
     pengadilTotal: [...leadMatchCount.values()].reduce((sum, row) => sum + row.count, 0),
     pengadilUniqueCount: leadMatchCount.size, mostActivePengadil: mostActive,
     topPengadil, officiated: matches.results.length, mostActive, topReferees: topPengadil,

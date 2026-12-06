@@ -14,6 +14,32 @@ const JSON_COLUMNS = [
   'kerjasama_kekuatan', 'kerjasama_kelemahan',
 ] as const;
 
+const SCORE_COLUMNS = `lp.skor_ht_home, lp.skor_ht_away, lp.skor_ft_home, lp.skor_ft_away,
+  lp.skor_et_home, lp.skor_et_away, lp.skor_ps_home, lp.skor_ps_away`;
+
+function reportScore(report: Row) {
+  function total(side: 'home' | 'away') {
+    const firstHalf = report[`skor_ht_${side}`];
+    const secondHalf = report[`skor_ft_${side}`];
+    if (firstHalf == null || secondHalf == null) return null;
+    return Number(firstHalf) + Number(secondHalf) + Number(report[`skor_et_${side}`] ?? 0);
+  }
+  return { skor_home: total('home'), skor_away: total('away') };
+}
+
+function confirmationNote(report: Row) {
+  if (report.pengesahan_status === 'Override Admin') {
+    return {
+      catatan_pengesahan: report.catatan_pengerusi || report.catatan_admin,
+      label_catatan_pengesahan: 'Catatan Override Admin',
+    };
+  }
+  if (report.pengesahan_status === 'Disahkan' && report.catatan_pengerusi) {
+    return { catatan_pengesahan: report.catatan_pengerusi, label_catatan_pengesahan: 'Catatan Pengerusi' };
+  }
+  return { catatan_pengesahan: report.catatan_admin, label_catatan_pengesahan: 'Catatan Admin' };
+}
+
 function reportId(request: Request): number | null {
   const raw = new URL(request.url).searchParams.get('id');
   if (raw === null) return null;
@@ -46,6 +72,7 @@ export async function refereeAssessments(request: Request, env: Env): Promise<Re
     const report = await env.DB.prepare(`
       SELECT lp.id, lp.jadual_id, lp.tahap_kesukaran, lp.ulasan_keseluruhan,
              lp.status, lp.tarikh_hantar, lp.catatan_admin, lp.tarikh_sahkan,
+             lp.cuaca, ${SCORE_COLUMNS}, a.status AS pengesahan_status, a.catatan_pengerusi,
              lp.created_at, jp.no_perlawanan, jp.tarikh, jp.masa,
              jp.pasukan_home, jp.pasukan_away, jp.tempat,
              k.nama AS nama_kejohanan,
@@ -53,6 +80,7 @@ export async function refereeAssessments(request: Request, env: Env): Promise<Re
       FROM laporan_penilaian lp
       JOIN jadual_perlawanan jp ON jp.id=lp.jadual_id
       JOIN kejohanan k ON k.id=jp.kejohanan_id
+      LEFT JOIN laporan_pengesahan_pengerusi a ON a.laporan_id=lp.id
       LEFT JOIN users u_pen ON u_pen.id=lp.penilai_id
       LEFT JOIN lantikan_pengadil lp2 ON lp2.id=lp.lantikan_id
       LEFT JOIN pengadil_luar pl_pen ON pl_pen.id=lp2.pengadil_luar_id
@@ -71,7 +99,10 @@ export async function refereeAssessments(request: Request, env: Env): Promise<Re
     if (!myEntry) {
       return json({ error: true, message: 'Anda tidak mempunyai akses kepada laporan ini.' }, 403);
     }
-    return json({ error: false, data: { ...report, pegawai, my_entry: myEntry } });
+    return json({
+      error: false,
+      data: { ...report, ...reportScore(report), ...confirmationNote(report), pegawai, my_entry: myEntry },
+    });
   }
 
   const reports = await env.DB.prepare(`
@@ -137,14 +168,13 @@ export async function districtAssessments(request: Request, env: Env): Promise<R
       const { persatuan_id: _persatuanId, role: _role, ...rest } = row;
       return decodeOfficial(rest);
     });
-    return json({ error: false, laporan: { ...report, pegawai } });
+    return json({ error: false, laporan: { ...report, ...reportScore(report), pegawai } });
   }
 
   const reports = await env.DB.prepare(`
     SELECT DISTINCT lp.id, lp.jadual_id, lp.tahap_kesukaran, lp.status,
            lp.tarikh_hantar, lp.tarikh_sahkan,
-           lp.skor_ht_home, lp.skor_ht_away, lp.skor_ft_home,
-           lp.skor_ft_away, jp.no_perlawanan, jp.tarikh, jp.masa,
+           ${SCORE_COLUMNS}, jp.no_perlawanan, jp.tarikh, jp.masa,
            jp.pasukan_home, jp.pasukan_away, jp.tempat,
            k.nama AS nama_kejohanan,
            COALESCE(u_pen.nama_penuh,pl_pen.nama) AS nama_penilai
@@ -187,6 +217,6 @@ export async function districtAssessments(request: Request, env: Env): Promise<R
     byReport.set(reportId, list);
   }
   return json({ error: false, data: reports.results.map((report) => ({
-    ...report, pegawai: byReport.get(Number(report.id)) ?? [],
+    ...report, ...reportScore(report), pegawai: byReport.get(Number(report.id)) ?? [],
   })) });
 }

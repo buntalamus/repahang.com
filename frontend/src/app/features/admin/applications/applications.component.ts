@@ -1,17 +1,20 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnInit, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute } from '@angular/router';
+import type { Subscription } from 'rxjs';
 import { ApiService } from '../../../core/services/api.service';
 import { ToastService } from '../../../core/services/toast.service';
 import { LoadingComponent } from '../../../shared/components/loading/loading.component';
 import { PaginationComponent } from '../../../shared/components/pagination/pagination.component';
 import { environment } from '../../../../environments/environment';
+import { FamClassOneExportComponent } from './fam-class-one-export.component';
+import type { ShirtSizeApplication } from './shirt-size-workbook';
 
 @Component({
   selector: 'app-admin-applications',
   standalone: true,
-  imports: [CommonModule, FormsModule, LoadingComponent, PaginationComponent],
+  imports: [CommonModule, FormsModule, LoadingComponent, PaginationComponent, FamClassOneExportComponent],
   templateUrl: './applications.component.html',
 })
 export class AdminApplicationsComponent implements OnInit {
@@ -24,10 +27,19 @@ export class AdminApplicationsComponent implements OnInit {
   districtFilter = 'all';
   searchQuery = '';
   yearFilter = new Date().getFullYear().toString();
-  years = Array.from({ length: Math.max(new Date().getFullYear(), 2027) - 2023 }, (_, i) => 2024 + i);
+  years = Array.from({ length: Math.max(new Date().getFullYear() + 1, 2027) - 2023 }, (_, i) => 2024 + i);
+  // Default session per tab: Pengadil/Penilai Berdaftar = application_year (the coming
+  // season), Kelas III / Kelas I FAM = the current year. Set from application-settings.
+  private sessionYears: Record<string, number> = {};
+  private yearChosen = false;
+  private readonly tabWindow: Record<string, string> = {
+    berdaftar: 'berdaftar', pp: 'berdaftar', penilai: 'penilai', kelas3: 'bertulis', kelas1: 'kelas1',
+  };
   currentPage = 1;
   pageSize = 10;
   group = 'pengadil';
+  readonly exportingShirtSizes = signal(false);
+  private applicationsRequest?: Subscription;
 
   // Expand row
   expandedId: number | null = null;
@@ -57,6 +69,7 @@ export class AdminApplicationsComponent implements OnInit {
 
   allTabs = [
     { key: 'berdaftar', label: 'Pengadil Berdaftar', group: 'pengadil' },
+    { key: 'pp', label: 'Pegawai Pembangunan', group: 'pengadil' },
     { key: 'penilai', label: 'Penilai Pengadil Berdaftar', group: 'penilai' },
     { key: 'kelas3', label: 'Kelas III FAM', group: 'pengadil' },
     { key: 'kelas1', label: 'Ujian Kelas I FAM', group: 'pengadil' },
@@ -79,23 +92,38 @@ export class AdminApplicationsComponent implements OnInit {
     this.activeTab = this.tabs.some(tab => tab.key === requestedType)
       ? requestedType! : this.tabs[0]?.key || 'berdaftar';
     const requestedYear = this.route.snapshot.queryParamMap.get('year');
-    if (requestedYear && this.years.includes(Number(requestedYear))) this.yearFilter = requestedYear;
-    this.loadApplications();
+    if (requestedYear && this.years.includes(Number(requestedYear))) {
+      this.yearFilter = requestedYear;
+      this.yearChosen = true;
+    }
+    this.api.get<any>('application-settings.php').subscribe({
+      next: (res) => {
+        this.sessionYears = res?.years || {};
+        this.applyDefaultYear();
+        this.loadApplications();
+      },
+      error: () => this.loadApplications(),
+    });
     this.api.get<any>('admin-users.php').subscribe({
       next: (res) => { this.persatuanList = res.persatuan || []; },
     });
   }
 
   loadApplications(): void {
+    this.applicationsRequest?.unsubscribe();
     this.loading = true;
-    this.api.get<any>('admin-applications.php', {
+    this.applications = [];
+    this.updateStats();
+    this.applyFilter();
+    const year = this.yearFilter;
+    this.applicationsRequest = this.api.get<any>('admin-applications.php', {
       type: this.activeTab,
       status: 'all',
-      year: this.yearFilter,
+      year,
     }).subscribe({
       next: (res) => {
         this.applications = (res.data || res.applications || []).filter((a: any) =>
-          String(a.tahun_permohonan) === this.yearFilter);
+          String(a.tahun_permohonan) === year);
         this.updateStats();
         this.applyFilter();
         this.loading = false;
@@ -107,7 +135,85 @@ export class AdminApplicationsComponent implements OnInit {
   switchTab(tab: string): void {
     this.activeTab = tab;
     this.statusFilter = 'all';
+    this.applyDefaultYear();
     this.loadApplications();
+  }
+
+  onYearChange(): void {
+    this.yearChosen = true;
+    this.loadApplications();
+  }
+
+  /** Show the tab's own session unless the Admin picked a year. */
+  private applyDefaultYear(): void {
+    if (this.yearChosen) return;
+    const year = this.sessionYears[this.tabWindow[this.activeTab]];
+    if (!year) return;
+    if (!this.years.includes(year)) this.years = [...this.years, year].sort((a, b) => a - b);
+    this.yearFilter = String(year);
+  }
+
+  /** Preserve the review stage instead of collapsing both queues to "Menunggu". */
+  applicationStatusLabel(app: any): string {
+    if (app.status === 'Menunggu Admin') return 'Menunggu Admin';
+    if (app.status === 'Menunggu PP Daerah') return 'Menunggu PP Daerah';
+    return this.getDisplayStatus(app);
+  }
+
+  applicationStatusClass(app: any): string {
+    const status = this.getDisplayStatus(app);
+    return status === 'Diluluskan' ? 'text-emerald-700' : status === 'Ditolak' ? 'text-rose-700' : 'text-amber-700';
+  }
+
+  /** The applicant's own form (R4 for Kelas III, R11 for Kelas I), opened for Admin review. */
+  formCopyUrl(app: any): string {
+    const type = this.activeTab === 'kelas1' ? 'ujian_kelas1' : 'kelas3_fam';
+    return `${environment.apiUrl}/download-borang-pendaftaran.php?type=${type}&application_id=${app.id}`;
+  }
+
+  resendingId = 0;
+
+  /** The submission email reads "awaiting review", so it is resent only before a decision. */
+  canResendReceipt(app: any): boolean {
+    return app.status === 'Menunggu Admin' || app.status === 'Menunggu PP Daerah';
+  }
+
+  resendReceipt(app: any): void {
+    if (this.resendingId) return;
+    this.resendingId = app.id;
+    this.api.post<any>('admin-applications.php', { action: 'resend_receipt', id: app.id }).subscribe({
+      next: (res) => {
+        this.resendingId = 0;
+        if (!res.error) this.toast.success(res.message);
+        else this.toast.apiError(res);
+      },
+      error: (err: any) => {
+        this.resendingId = 0;
+        this.toast.apiError(err, 'Emel permohonan tidak berjaya dihantar.');
+      },
+    });
+  }
+
+  ujianButtonTitle(app: any): string {
+    return this.isUjianButtonDisabled(app)
+      ? 'Luluskan permohonan dahulu sebelum merekod keputusan ujian'
+      : 'Rekod keputusan ujian (Lulus / Tidak Lulus / Tidak Hadir)';
+  }
+
+  /** Kelas III / Kelas I awaiting Admin can be approved or rejected from their tab. */
+  canDecideExamApp(app: any): boolean {
+    return this.isUjianTab && this.canDecideApplication(app);
+  }
+
+  canDecideApplication(app: { status?: string }): boolean {
+    return app.status === 'Menunggu Admin';
+  }
+
+  decisionTitle(app: { status?: string }): string {
+    return app.status === 'Menunggu PP Daerah'
+      ? 'Menunggu pengesahan PP Daerah sebelum kelulusan Admin'
+      : this.canDecideApplication(app) ? 'Lulus atau tolak permohonan'
+        : `Keputusan Admin hanya untuk status Menunggu Admin. Status semasa: ${app.status || 'Tidak diketahui'}.`;
   }
 
   getUjianDisplayStatus(app: any): string {
@@ -120,7 +226,7 @@ export class AdminApplicationsComponent implements OnInit {
       if (this.isUjianTab) {
         data = data.filter((a) => this.getUjianDisplayStatus(a) === this.statusFilter);
       } else {
-        data = data.filter((a) => this.getDisplayStatus(a) === this.statusFilter);
+        data = data.filter((a) => this.getDisplayStatus(a) === this.statusFilter || a.status === this.statusFilter);
       }
     }
     if (this.districtFilter !== 'all') {
@@ -189,6 +295,10 @@ export class AdminApplicationsComponent implements OnInit {
   }
 
   approve(app: any): void {
+    if (!this.canDecideApplication(app)) {
+      this.toast.error(this.decisionTitle(app));
+      return;
+    }
     this.approveTargetId = app.permohonan_id || app.id;
     this.approveTargetName = app.nama_penuh || '';
     this.approveNotes = '';
@@ -207,10 +317,11 @@ export class AdminApplicationsComponent implements OnInit {
           this.showApproveModal = false;
           this.loadApplications();
         } else {
-          this.toast.error(res.message);
+          this.toast.apiError(res);
         }
       },
-      error: () => this.toast.error('Gagal meluluskan permohonan.'),
+      error: (err: { error?: { message?: string } }) =>
+        this.toast.apiError(err, 'Gagal meluluskan permohonan.'),
     });
   }
 
@@ -224,6 +335,10 @@ export class AdminApplicationsComponent implements OnInit {
   }
 
   reject(app: any): void {
+    if (!this.canDecideApplication(app)) {
+      this.toast.error(this.decisionTitle(app));
+      return;
+    }
     this.rejectTargetId = app.permohonan_id || app.id;
     this.rejectTargetName = app.nama_penuh || '';
     this.rejectReason = '';
@@ -246,10 +361,11 @@ export class AdminApplicationsComponent implements OnInit {
           this.showRejectModal = false;
           this.loadApplications();
         } else {
-          this.toast.error(res.message);
+          this.toast.apiError(res);
         }
       },
-      error: () => this.toast.error('Gagal menolak permohonan.'),
+      error: (err: { error?: { message?: string } }) =>
+        this.toast.apiError(err, 'Gagal menolak permohonan.'),
     });
   }
 
@@ -277,6 +393,11 @@ export class AdminApplicationsComponent implements OnInit {
 
   canRecordAnnualFitness(app: any): boolean {
     return this.isAnnualRefereeApp(app) && ['Admin Diluluskan', 'Lengkap'].includes(app.status);
+  }
+
+  get ujianModalTitle(): string {
+    return this.activeTab === 'kelas1' ? 'Keputusan Ujian Kelas I FAM'
+      : this.activeTab === 'kelas3' ? 'Keputusan Peperiksaan Kelas III FAM' : 'Keputusan Ujian Kecergasan';
   }
 
   get isUjianButtonAlwaysEnabled(): boolean {
@@ -311,10 +432,10 @@ export class AdminApplicationsComponent implements OnInit {
           this.toast.success(`Status ujian dikemaskini: ${status}`);
           this.loadApplications();
         } else {
-          this.toast.error(res.message);
+          this.toast.apiError(res);
         }
       },
-      error: (err: any) => this.toast.error(err?.error?.message || 'Gagal mengemaskini status ujian.'),
+      error: (err: any) => this.toast.apiError(err, 'Gagal mengemaskini status ujian.'),
     });
   }
 
@@ -344,14 +465,18 @@ export class AdminApplicationsComponent implements OnInit {
           this.toast.success(res.message || 'Kehadiran seminar dikemaskini.');
           this.loadApplications();
         } else {
-          this.toast.error(res.message);
+          this.toast.apiError(res);
         }
       },
-      error: (err: any) => this.toast.error(err?.error?.message || 'Gagal mengemaskini kehadiran seminar.'),
+      error: (err: any) => this.toast.apiError(err, 'Gagal mengemaskini kehadiran seminar.'),
     });
   }
 
   openStatusChange(app: any): void {
+    if (!this.canDecideApplication(app)) {
+      this.toast.error(this.decisionTitle(app));
+      return;
+    }
     this.statusChangeApp = app;
     this.showStatusChangeModal = true;
   }
@@ -392,10 +517,10 @@ export class AdminApplicationsComponent implements OnInit {
           this.showDeleteModal = false;
           this.loadApplications();
         } else {
-          this.toast.error(res.message);
+          this.toast.apiError(res);
         }
       },
-      error: (err: any) => this.toast.error(err?.error?.message || 'Gagal memadam permohonan.'),
+      error: (err: any) => this.toast.apiError(err, 'Gagal memadam permohonan.'),
     });
   }
 
@@ -407,5 +532,47 @@ export class AdminApplicationsComponent implements OnInit {
 
   downloadExcel(): void {
     window.open(`${environment.apiUrl}/download-referees-excel.php?type=${this.activeTab}&year=${this.yearFilter}`, '_blank');
+  }
+
+  async downloadShirtSizes(): Promise<void> {
+    if (this.loading || this.exportingShirtSizes()) return;
+    const tab = this.allTabs.find(item => item.key === this.activeTab);
+    if (!tab) return;
+    const year = this.yearFilter;
+    const applications: ShirtSizeApplication[] = this.filtered
+      .filter(app => String(app.tahun_permohonan) === year)
+      .map(app => ({
+        id: Number(app.id),
+        name: String(app.nama_penuh ?? ''),
+        district: String(app.district_nama || app.daerah || ''),
+        size: String(app.saiz_baju ?? ''),
+        status: this.applicationStatusLabel(app),
+        type: String(app.jenis_permohonan ?? tab.label),
+      }));
+    if (!applications.length) return;
+
+    this.exportingShirtSizes.set(true);
+    try {
+      const { buildShirtSizeWorkbook } = await import('./shirt-size-workbook');
+      const workbook = buildShirtSizeWorkbook(applications, year, tab.label);
+      const buffer = await workbook.xlsx.writeBuffer();
+      const blob = new Blob([Uint8Array.from(new Uint8Array(buffer))], {
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      const url = URL.createObjectURL(blob);
+      try {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `Senarai_Saiz_Baju_${tab.label.replaceAll(' ', '_')}_${year}.xlsx`;
+        link.click();
+      } finally {
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      }
+      this.toast.success(`Senarai saiz baju bagi ${applications.length} permohonan tahun ${year} telah dimuat turun.`);
+    } catch {
+      this.toast.error('Fail saiz baju tidak dapat dijana. Sila cuba semula.');
+    } finally {
+      this.exportingShirtSizes.set(false);
+    }
   }
 }

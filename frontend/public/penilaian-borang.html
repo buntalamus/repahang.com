@@ -339,8 +339,8 @@ function renderOfficialBlock(ofc, idx) {
   ofc.sections.forEach(s => {
     const fk = getFieldKey(s.key);
     sectionsHtml += `
-      <div class="mt-4 border rounded-xl overflow-hidden">
-        <div class="bg-pahang-black text-pahang-yellow px-4 py-2 text-sm font-semibold flex items-center gap-2">
+      <div class="mt-4 border rounded-xl">
+        <div class="bg-pahang-black text-pahang-yellow rounded-t-xl px-4 py-2 text-sm font-semibold flex items-center gap-2">
           <span class="material-icons text-sm">${getSectionIcon(s.key)}</span>
           ${s.label}
         </div>

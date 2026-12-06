@@ -65,12 +65,22 @@ try {
   await assert.rejects(()=>post());
   assert.equal(objects.size,0);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM permohonan WHERE user_id=80 AND tahun_permohonan=2027").get().n,0);
-  const response=await post();
+  const declarations={
+    declare1:1, declare2:1, declare3:1,
+    declareHealth1:1, declareHealth2:1, declareHealth3:1, declareHealth4:0, declareHealth5:1,
+  };
+  const completed=form();
+  for (const [key,value] of Object.entries(declarations)) completed.set(key,String(value));
+  const response=await post(completed);
   assert.equal(response.status,200);
   const result=await response.json();
   assert.equal(result.error,false);
   assert.equal(result.linked_matches,51);
   assert.equal(result.email_sent,true);
+  const stored=db.prepare('SELECT declare1,declare2,declare3,perakuan_json FROM permohonan WHERE id=?')
+    .get(result.application_id);
+  assert.deepEqual([stored.declare1,stored.declare2,stored.declare3],[1,1,1]);
+  assert.deepEqual(JSON.parse(stored.perakuan_json),declarations);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM perlawanan WHERE user_id=80 AND permohonan_id=?").get(result.application_id).n,51);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM perlawanan WHERE user_id=80 AND status_pp='Disahkan' AND substr(tarikh,1,4)='2026'").get().n,51);
   assert.equal(applicantEmails().length,1);
@@ -100,9 +110,20 @@ try {
   assert.equal(raResponse.status,200);
   const raResult=await raResponse.json();
   assert.equal(raResult.error,false);
+  assert.equal(db.prepare('SELECT perakuan_json FROM permohonan WHERE id=?').get(raResult.application_id).perakuan_json,null);
   assert.equal(raResult.email_sent,true);
   assert.match(applicantEmails().at(-1).attachments[0].filename,/RA_R1/);
   assert.equal(applicantEmails().at(-1).attachments.length,1);
+  // The mobile app sends its session as a Bearer token, not a cookie; the copy still gets its PDF.
+  const appRa=db.prepare("SELECT id FROM users WHERE role='Penilai' AND aktif=1 AND id NOT IN (SELECT user_id FROM permohonan WHERE jenis_borang='penilai_berdaftar' AND tahun_permohonan=2027) LIMIT 1").get();
+  assert.ok(appRa);
+  const appToken=(await sessionCookie(db,appRa.id)).split('=')[1];
+  const appResponse=await submitRefereeApplication(new Request('https://staging.refpahang.example/api/pengadil-application.php',{
+    method:'POST',headers:{Authorization:`Bearer ${appToken}`},body:form('penilai_berdaftar'),
+  }),env);
+  assert.equal(appResponse.status,200);
+  assert.equal((await appResponse.json()).email_sent,true);
+  assert.match(applicantEmails().at(-1).attachments[0].filename,/RA_R1/);
   const admin=db.prepare("SELECT id FROM users WHERE role='Admin' AND aktif=1 LIMIT 1").get();
   const adminCookie=await sessionCookie(db,admin.id);
   const allMatchesBefore=db.prepare('SELECT COUNT(*) n FROM perlawanan WHERE user_id=80').get().n;
@@ -114,5 +135,5 @@ try {
   assert.equal((await deletion.json()).unlinked_matches,51);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM perlawanan WHERE user_id=80 AND substr(tarikh,1,4)='2026' AND permohonan_id IS NULL").get().n,51);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM perlawanan WHERE user_id=80').get().n,allMatchesBefore);
-  console.log('application submit/delete: auth/write gates, uploads, PDF mail, duplicate guard and 51 preserved matches passed');
+  console.log('application submit/delete: auth/write gates, uploads, PDF mail (cookie and Bearer), duplicate guard and 51 preserved matches passed');
 } finally {close();}

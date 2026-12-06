@@ -350,6 +350,8 @@ $skorPSAway = $report['skor_ps_away'] !== null ? (int)$report['skor_ps_away'] : 
 // Calculate final result
 if ($skorHTHome !== '-' && $skor2H !== '-') {
     $skorHome = $skorHTHome + $skor2H + ($skorETHome !== '-' ? $skorETHome : 0);
+}
+if ($skorHTAway !== '-' && $skor2A !== '-') {
     $skorAway = $skorHTAway + $skor2A + ($skorETAway !== '-' ? $skorETAway : 0);
 }
 
@@ -654,15 +656,15 @@ if ($skorHTHome !== '-' && $skor2H !== '-') {
           <td class="num"><?= $i + 1 ?></td>
           <td class="item"><?= e($item) ?></td>
         </tr>
-        <?php if ($nasihat && $i === 0): ?>
+        <?php endforeach; ?>
+      <?php else: ?>
+        <tr><td class="num">1</td><td class="item">-</td></tr>
+      <?php endif; ?>
+      <?php if (trim($nasihat) !== ''): ?>
         <tr>
           <td></td>
           <td class="advise-box"><strong>Nasihat :</strong> <?= nl2br(e($nasihat)) ?></td>
         </tr>
-        <?php endif; ?>
-        <?php endforeach; ?>
-      <?php else: ?>
-        <tr><td class="num">1</td><td class="item">-</td></tr>
       <?php endif; ?>
     </table>
   </div>

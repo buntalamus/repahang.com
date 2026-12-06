@@ -3,6 +3,7 @@ import { CommonModule } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { ProfileModalService } from '../../../core/services/profile-modal.service';
+import { ToastService } from '../../../core/services/toast.service';
 
 @Component({
   selector: 'app-pp-penilaian',
@@ -181,20 +182,23 @@ import { ProfileModalService } from '../../../core/services/profile-modal.servic
               </div>
 
               <!-- Keputusan Perlawanan -->
-              @if (selectedReport.skor_ht_home != null) {
+              @if (hasScore(selectedReport)) {
                 <div>
                   <h4 class="text-sm font-semibold text-slate-700 mb-2">Keputusan Perlawanan</h4>
                   <div class="overflow-x-auto">
                     <table class="w-full max-w-md mx-auto text-sm border-collapse">
                       <thead><tr class="bg-slate-100"><th class="border px-3 py-1.5 font-semibold">{{ selectedReport.pasukan_home }}</th><th class="border px-3 py-1.5 font-semibold text-slate-400">-</th><th class="border px-3 py-1.5 font-semibold">{{ selectedReport.pasukan_away }}</th></tr></thead>
                       <tbody>
-                        <tr><td class="border px-3 py-1 text-center font-bold">{{ selectedReport.skor_ht_home }}</td><td class="border px-3 py-1 text-center text-xs text-slate-500">Separuh Masa 1</td><td class="border px-3 py-1 text-center font-bold">{{ selectedReport.skor_ht_away }}</td></tr>
+                        <tr><td class="border px-3 py-1 text-center font-bold">{{ selectedReport.skor_ht_home ?? '-' }}</td><td class="border px-3 py-1 text-center text-xs text-slate-500">Separuh Masa 1</td><td class="border px-3 py-1 text-center font-bold">{{ selectedReport.skor_ht_away ?? '-' }}</td></tr>
                         <tr><td class="border px-3 py-1 text-center font-bold">{{ selectedReport.skor_ft_home ?? '-' }}</td><td class="border px-3 py-1 text-center text-xs text-slate-500">Separuh Masa 2</td><td class="border px-3 py-1 text-center font-bold">{{ selectedReport.skor_ft_away ?? '-' }}</td></tr>
-                        @if (selectedReport.skor_et_home != null) {
-                          <tr><td class="border px-3 py-1 text-center font-bold">{{ selectedReport.skor_et_home }}</td><td class="border px-3 py-1 text-center text-xs text-slate-500">Extra Time</td><td class="border px-3 py-1 text-center font-bold">{{ selectedReport.skor_et_away }}</td></tr>
+                        @if (selectedReport.skor_et_home != null || selectedReport.skor_et_away != null) {
+                          <tr><td class="border px-3 py-1 text-center font-bold">{{ selectedReport.skor_et_home ?? '-' }}</td><td class="border px-3 py-1 text-center text-xs text-slate-500">Extra Time</td><td class="border px-3 py-1 text-center font-bold">{{ selectedReport.skor_et_away ?? '-' }}</td></tr>
                         }
-                        @if (selectedReport.skor_ps_home != null) {
-                          <tr><td class="border px-3 py-1 text-center font-bold">{{ selectedReport.skor_ps_home }}</td><td class="border px-3 py-1 text-center text-xs text-slate-500">Penalti</td><td class="border px-3 py-1 text-center font-bold">{{ selectedReport.skor_ps_away }}</td></tr>
+                        @if (selectedReport.skor_home != null || selectedReport.skor_away != null) {
+                          <tr class="bg-slate-100 font-bold"><td class="border px-3 py-1 text-center">{{ selectedReport.skor_home ?? '-' }}</td><td class="border px-3 py-1 text-center text-xs">Keputusan Akhir</td><td class="border px-3 py-1 text-center">{{ selectedReport.skor_away ?? '-' }}</td></tr>
+                        }
+                        @if (selectedReport.skor_ps_home != null || selectedReport.skor_ps_away != null) {
+                          <tr><td class="border px-3 py-1 text-center font-bold">{{ selectedReport.skor_ps_home ?? '-' }}</td><td class="border px-3 py-1 text-center text-xs text-slate-500">Penalti</td><td class="border px-3 py-1 text-center font-bold">{{ selectedReport.skor_ps_away ?? '-' }}</td></tr>
                         }
                       </tbody>
                     </table>
@@ -312,7 +316,7 @@ export class PpPenilaianComponent implements OnInit {
   maxMarkah: number | null = null;
   minMarkah: number | null = null;
 
-  constructor(private http: HttpClient, public profileModal: ProfileModalService) {}
+  constructor(private http: HttpClient, public profileModal: ProfileModalService, private toast: ToastService) {}
 
   ngOnInit(): void {
     this.loadReports();
@@ -364,8 +368,8 @@ export class PpPenilaianComponent implements OnInit {
       next: (res) => {
         this.selectedReport = res.laporan;
       },
-      error: () => {
-        alert('Gagal memuatkan laporan.');
+      error: (error: unknown) => {
+        this.toast.apiError(error, 'Gagal memuatkan laporan penilaian.');
       },
     });
   }
@@ -375,12 +379,15 @@ export class PpPenilaianComponent implements OnInit {
   }
 
   getScore(r: any): string {
-    if (r.skor_ht_home != null && r.skor_ft_home != null) {
-      const h = +r.skor_ht_home + +r.skor_ft_home;
-      const a = +r.skor_ht_away + +r.skor_ft_away;
-      return `${h} - ${a}`;
-    }
-    return '-';
+    const score = r.skor_home != null || r.skor_away != null ? `${r.skor_home ?? '-'} - ${r.skor_away ?? '-'}` : '';
+    const penalties = r.skor_ps_home != null || r.skor_ps_away != null
+      ? `Penalti ${r.skor_ps_home ?? '-'} - ${r.skor_ps_away ?? '-'}` : '';
+    return [score, penalties].filter(Boolean).join(' · ') || '-';
+  }
+
+  hasScore(r: any): boolean {
+    return ['ht', 'ft', 'et', 'ps'].some(period =>
+      r[`skor_${period}_home`] != null || r[`skor_${period}_away`] != null);
   }
 
   getSections(pg: any): any[] {

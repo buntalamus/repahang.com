@@ -105,13 +105,17 @@
               <span class="text-sm text-gray-400">vs</span>
               <span class="text-xl font-bold">{{ selectedReport.pasukan_away }}</span>
             </div>
-            @if (selectedReport.skor_home != null && selectedReport.skor_away != null) {
-              <div class="text-3xl font-bold text-pahang-yellow">{{ selectedReport.skor_home }} - {{ selectedReport.skor_away }}</div>
+            @if (selectedReport.skor_home != null || selectedReport.skor_away != null) {
+              <div class="text-3xl font-bold text-pahang-yellow">{{ selectedReport.skor_home ?? '-' }} - {{ selectedReport.skor_away ?? '-' }}</div>
+            }
+            @if (selectedReport.skor_ps_home != null || selectedReport.skor_ps_away != null) {
+              <div class="mt-1 text-sm text-gray-300">Penalti {{ selectedReport.skor_ps_home ?? '-' }} - {{ selectedReport.skor_ps_away ?? '-' }}</div>
             }
             <div class="flex items-center justify-center gap-4 mt-2 text-xs text-gray-400">
               <span>{{ selectedReport.tarikh }}</span>
               @if (selectedReport.masa) { <span>{{ selectedReport.masa }}</span> }
               @if (selectedReport.tempat) { <span>{{ selectedReport.tempat }}</span> }
+              @if (selectedReport.cuaca) { <span>{{ selectedReport.cuaca }}</span> }
             </div>
             <div class="text-xs text-gray-500 mt-2">Penilai: {{ selectedReport.nama_penilai }} · Tahap Kesukaran: {{ selectedReport.tahap_kesukaran }}</div>
           </div>
@@ -286,7 +290,7 @@
           </div>
         }
 
-        @if (selectedReport.ulasan_keseluruhan || selectedReport.catatan_admin) {
+        @if (selectedReport.ulasan_keseluruhan || selectedReport.catatan_pengesahan) {
           <div class="bg-white rounded-xl shadow-sm p-4 space-y-4">
             @if (selectedReport.ulasan_keseluruhan) {
               <div class="bg-gray-50 border rounded-lg p-4">
@@ -294,10 +298,10 @@
                 <p class="text-sm text-gray-600">{{ selectedReport.ulasan_keseluruhan }}</p>
               </div>
             }
-            @if (selectedReport.catatan_admin) {
+            @if (selectedReport.catatan_pengesahan) {
               <div class="bg-yellow-50 border border-yellow-200 rounded-lg p-4">
-                <h4 class="font-semibold text-yellow-800 mb-2">Catatan Admin</h4>
-                <p class="text-sm text-yellow-700">{{ selectedReport.catatan_admin }}</p>
+                <h4 class="font-semibold text-yellow-800 mb-2">{{ selectedReport.label_catatan_pengesahan }}</h4>
+                <p class="text-sm text-yellow-700">{{ selectedReport.catatan_pengesahan }}</p>
               </div>
             }
           </div>

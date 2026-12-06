@@ -5,7 +5,9 @@ const worker=await bundle(`
   export {submitAssessmentRequest} from '../src/report-submission';
   export {assessmentDraft} from '../src/assessment-draft';
   export {chairApprovalLink} from '../src/chair-approval-link';
+  export {printAssessment} from '../src/print-assessment';
   export {chairConfig} from '../src/chair-config';
+  export {refereeAssessments,districtAssessments} from '../src/assessments';
   export {setEmailSenderForTests} from '../src/php/email';
   export {setTelegramSenderForTests} from '../src/php/telegram';
 `);
@@ -43,7 +45,8 @@ try {
     ORDER BY ra_user.role='Admin',ra.id LIMIT 2`).all();
   assert.equal(candidates.length,2,'two RA appointments with a configured chair');
   assert.notEqual(candidates[0].role,'Admin','the session RA must not be an Admin');
-  const kupOf=(jadualId)=>db.prepare(`SELECT lp.id,lp.jawatan,COALESCE(u.nama_penuh,pl.nama,'Pegawai') AS nama
+  const kupOf=(jadualId)=>db.prepare(`SELECT lp.id,lp.jawatan,u.id AS user_id,u.persatuan_id,u.role,
+    COALESCE(u.nama_penuh,pl.nama,'Pegawai') AS nama
     FROM lantikan_pengadil lp LEFT JOIN users u ON u.id=lp.pengadil_id LEFT JOIN pengadil_luar pl ON pl.id=lp.pengadil_luar_id
     WHERE lp.jadual_id=? AND lp.status='Diterima' AND lp.jawatan IN
       ('Pengadil','Penolong Pengadil 1','Penolong Pengadil 2','Pegawai ke4')`).all(jadualId);
@@ -53,6 +56,8 @@ try {
   const reportId=Number(db.prepare(`INSERT INTO laporan_penilaian (jadual_id,lantikan_id,penilai_id,status,
       created_at,updated_at) VALUES (?,?,?,'Draf',datetime('now'),datetime('now'))`)
     .run(first.jadual_id,first.id,first.pengadil_id).lastInsertRowid);
+  db.prepare(`UPDATE laporan_penilaian SET cuaca='Hujan',skor_ht_home=0,skor_ht_away=1,
+    skor_ft_home=2,skor_ft_away=0,skor_et_home=1,skor_et_away=2,skor_ps_home=4,skor_ps_away=3 WHERE id=?`).run(reportId);
   for (const person of kupOf(first.jadual_id)) db.prepare(`INSERT INTO laporan_penilaian_pegawai
     (laporan_id,lantikan_pengadil_id,jawatan,nama_pengadil,markah,kawalan_kekuatan)
     VALUES (?,?,?,?,'8.4','["Tegas"]')`).run(reportId,person.id,person.jawatan,person.nama);
@@ -107,6 +112,25 @@ try {
   assert.match(confirmed.html,/Baik<br \/>\nTeruskan/);
   assert.equal(one('SELECT status FROM laporan_penilaian WHERE id=?',reportId).status,'Disahkan');
   assert.equal(one('SELECT status FROM jadual_perlawanan WHERE id=?',first.jadual_id).status,'Selesai');
+  const official=kupOf(first.jadual_id).find(person=>person.role==='Pengadil');
+  const assessments=async(handler,path,userId,id)=>{
+    const cookie=await sessionCookie(db,userId);
+    const response=await handler(new Request(`https://refpahang.com/api/${path}${id ? `?id=${id}` : ''}`,{
+      headers:{Cookie:cookie},
+    }),env);
+    assert.equal(response.status,200);
+    return response.json();
+  };
+  const {data:kupReport}=await assessments(worker.refereeAssessments,'pengadil-penilaian.php',official.user_id,reportId);
+  assert.deepEqual([kupReport.skor_home,kupReport.skor_away,kupReport.skor_ps_home,kupReport.skor_ps_away],[3,3,4,3]);
+  assert.equal(kupReport.cuaca,'Hujan');
+  assert.equal(kupReport.label_catatan_pengesahan,'Catatan Pengerusi');
+  assert.equal(kupReport.catatan_pengesahan,'Baik\nTeruskan');
+  const districtOfficial=kupOf(first.jadual_id).find(person=>person.persatuan_id && ['Pengadil','Penilai'].includes(person.role));
+  const district=one("SELECT id FROM users WHERE role='PP Daerah' AND persatuan_id=? AND aktif=1",districtOfficial.persatuan_id);
+  const {data:districtReports}=await assessments(worker.districtAssessments,'pp-penilaian.php',district.id);
+  const districtReport=districtReports.find(report=>report.id===reportId);
+  assert.deepEqual([districtReport.skor_home,districtReport.skor_away,districtReport.skor_ps_home,districtReport.skor_ps_away],[3,3,4,3]);
   const kupMail=emails.find((mail)=>mail.subject.startsWith('Laporan Penilaian — '));
   assert.match(kupMail.subject,/ vs .+ — \d{2} (Jan|Feb|Mac|Apr|Mei|Jun|Jul|Ogo|Sep|Okt|Nov|Dis) \d{4}$/);
   assert.ok(kupMail.html.includes('Catatan Pengerusi Pengadil'));
@@ -115,12 +139,17 @@ try {
   assert.equal(count(`SELECT count(*) FROM laporan_pengesahan_audit WHERE laporan_id=?
     AND event_type='kup_report_notification'`,reportId),kupOf(first.jadual_id).length*2);
   // The RA who wrote the report hears it was confirmed; Admins get an in-app note.
-  const raEmail=one('SELECT email FROM users WHERE id=?',first.pengadil_id).email;
-  const raMail=emails.find((mail)=>mail.subject.startsWith('Laporan RA Disahkan: '));
-  assert.equal(raMail.to,raEmail);
-  assert.ok(raMail.html.includes('Pengerusi Pengadil'));
+  const ra=one('SELECT email,telegram_chat_id FROM users WHERE id=?',first.pengadil_id);
+  const raEmail=ra.email;
+  assert.ok(String(ra.telegram_chat_id ?? '').trim(),'RA is linked to Telegram');
+  // Telegram reaches the RA, so no email fallback.
+  assert.ok(!emails.some((mail)=>mail.subject.startsWith('Laporan RA Disahkan: ')));
+  const raTelegram=telegrams.find((t)=>t.chatId===String(ra.telegram_chat_id) && t.text.includes('Laporan Penilaian Disahkan'));
+  assert.ok(raTelegram && raTelegram.text.includes('Pengerusi Pengadil'));
   assert.equal(count(`SELECT count(*) FROM laporan_pengesahan_audit WHERE laporan_id=?
-    AND event_type='ra_author_notification' AND channel='email'`,reportId),1);
+    AND event_type='ra_author_notification' AND channel='telegram'`,reportId),1);
+  assert.equal(count(`SELECT count(*) FROM laporan_pengesahan_audit WHERE laporan_id=?
+    AND event_type='ra_author_notification' AND channel='email'`,reportId),0);
   assert.equal(count(`SELECT count(*) FROM notifications WHERE type='Laporan RA' AND subject LIKE 'Laporan RA Disahkan:%'
     AND user_id IN (SELECT id FROM users WHERE role='Admin' AND aktif=1)`),admins);
   assert.ok(!emails.some((mail)=>mail.subject.startsWith('Laporan RA Disahkan:') && mail.to!==raEmail),
@@ -136,6 +165,14 @@ try {
   const tokenPost=(body)=>worker.assessmentDraft(new Request('https://refpahang.com/api/penilaian-token.php',{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),env,'token');
   const crew=kupOf(second.jadual_id);
+  const adviceFor=(person)=>({
+    kawalan_nasihat:`Nasihat ${person.jawatan} <ujian>\nBaris kedua`,
+    ...(person.jawatan==='Pengadil' ? {
+      fizikal_nasihat:'Perbaiki kedudukan',
+      kerjasama_nasihat:'0',
+      kerjasama_kelemahan:['Perkara pertama','Perkara kedua'],
+    } : {}),
+  });
   const draft=await (await tokenPost({token:raToken,tahap_kesukaran:'Normal',cuaca:'Cerah',
     pegawai:crew.map((p)=>({lantikan_pengadil_id:p.id,markah:'',prestasi:''}))})).json();
   assert.deepEqual([draft.error,draft.message,draft.pengesahan],[false,'Draf disimpan.',null]);
@@ -143,29 +180,50 @@ try {
     pegawai:crew.map((p)=>({lantikan_pengadil_id:p.id,markah:'',prestasi:''}))})).json();
   assert.equal(missing.message,'Markah untuk semua pegawai perlu diisi.');
   const sentByToken=await (await tokenPost({token:raToken,hantar:true,tahap_kesukaran:'Normal',cuaca:'Cerah',
-    pegawai:crew.map((p)=>({lantikan_pengadil_id:p.id,markah:'7.8',prestasi:'Baik'}))})).json();
+    skor_ht_home:0,skor_ft_home:2,
+    pegawai:crew.map((p)=>({lantikan_pengadil_id:p.id,markah:'7.8',prestasi:'Baik',...adviceFor(p)}))})).json();
   assert.equal(sentByToken.message,'Laporan berjaya dihantar kepada Pengerusi Pengadil. Admin menerima salinan.');
   const secondReport=sentByToken.id;
   assert.equal(one('SELECT status FROM laporan_penilaian WHERE id=?',secondReport).status,'Dihantar');
   assert.ok(one('SELECT tarikh_hantar FROM laporan_penilaian WHERE id=?',secondReport).tarikh_hantar);
+  const {approval_token:previewToken}=one('SELECT approval_token FROM laporan_pengesahan_pengerusi WHERE laporan_id=?',secondReport);
+  const pendingReview=await chairPage('GET',{token:previewToken});
+  const previewHref=pendingReview.html.match(/href="([^"]+)"[^>]*>Lihat Laporan Penuh/)[1].replaceAll('&amp;','&');
+  const preview=await worker.printAssessment(new Request(previewHref),env);
+  assert.equal(preview.status,200);
+  const draftHtml=await preview.text();
+  assert.match(draftHtml,/<td[^>]*>2<\/td><td[^>]*>Keputusan Akhir<\/td><td[^>]*>-<\/td>/);
+  const adviceRows=html=>Array.from(html.matchAll(/<td class="advise-box">(.*?)<\/td>/gs),match=>match[1]);
+  for (const person of crew) {
+    const expected=`<strong>Nasihat :</strong> Nasihat ${person.jawatan} &lt;ujian&gt;<br />\nBaris kedua`;
+    assert.equal(adviceRows(draftHtml).filter(row=>row===expected).length,1,person.jawatan);
+  }
+  assert.ok(adviceRows(draftHtml).includes('<strong>Nasihat :</strong> Perbaiki kedudukan'));
+  assert.ok(adviceRows(draftHtml).includes('<strong>Nasihat :</strong> 0'));
+  assert.equal(adviceRows(draftHtml).length,crew.length+2);
+  assert.equal(one('SELECT status FROM laporan_penilaian WHERE id=?',secondReport).status,'Dihantar');
   assert.equal((await put(adminCookie,{action:'sahkan',id:secondReport,override_reason:''})).body.message,
     'Sebab override Admin diperlukan.');
-  emails.length=0;
+  emails.length=0;telegrams.length=0;
   const overridden=await put(adminCookie,{action:'sahkan',id:secondReport,override_reason:'Pengerusi bercuti',
     catatan_admin:'Disemak Admin'});
   assert.deepEqual(overridden,{status:200,body:{error:false,message:'Override Admin direkodkan dan laporan disahkan.'}});
+  const officialCopy=await worker.printAssessment(new Request(previewHref),env);
+  assert.equal(officialCopy.status,200);
+  assert.deepEqual(adviceRows(await officialCopy.text()),adviceRows(draftHtml));
   const overrideAudit=one(`SELECT details_json FROM laporan_pengesahan_audit WHERE laporan_id=?
     AND event_type='report_admin_override'`,secondReport);
   assert.equal(JSON.parse(overrideAudit.details_json).reason,'Pengerusi bercuti');
   assert.ok(emails.some((mail)=>mail.html.includes('Catatan Override Admin')));
   // On an override the RA hears the outcome and a chair who got the link is told it no longer applies.
-  const secondRaEmail=one('SELECT email FROM users WHERE id=?',second.pengadil_id).email;
-  assert.ok(emails.some((mail)=>mail.to===secondRaEmail && mail.subject.startsWith('Laporan RA Disahkan: ')));
+  // Both are linked to Telegram, so they hear there instead of by email.
+  const secondRa=one('SELECT email,telegram_chat_id FROM users WHERE id=?',second.pengadil_id);
+  assert.ok(!emails.some((mail)=>mail.subject.startsWith('Laporan RA Disahkan: ')));
+  assert.ok(telegrams.some((t)=>t.chatId===String(secondRa.telegram_chat_id) && t.text.includes('Admin (override)')));
   const secondState=one('SELECT * FROM laporan_pengesahan_pengerusi WHERE laporan_id=?',secondReport);
-  if (secondState.email_sent_at) {
-    const voided=emails.find((mail)=>mail.subject.startsWith('Laporan RA Telah Disahkan Admin: '));
-    assert.equal(voided.to,secondState.email_recipient);
-    assert.ok(voided.html.includes('tidak lagi sah'));
+  if (secondState.email_sent_at || secondState.telegram_sent_at) {
+    assert.ok(!emails.some((mail)=>mail.subject.startsWith('Laporan RA Telah Disahkan Admin: ')));
+    assert.ok(telegrams.some((t)=>t.text.includes('tidak lagi sah')));
   }
   assert.equal((await put(adminCookie,{action:'sahkan',id:secondReport,override_reason:'x'})).status,409);
   console.log('RA report flow: submit, chair dispatch, confirm page, KUP notices, token submit and override follow PHP');
