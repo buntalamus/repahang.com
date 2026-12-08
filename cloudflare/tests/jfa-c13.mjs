@@ -29,12 +29,13 @@ assert.equal(new URL(forwarded.url).pathname,'/c13/admin');
 assert.equal((await jfaC13(new Request('https://refpahang.test/api/jfa-c13.php?view=admin',{method:'POST',body:'{}'}),env)).status,405);
 assert.equal((await jfaC13(get('?view=admin&match=abc&record=report'),env)).status,200);
 assert.equal(new URL(forwarded.url).searchParams.get('record'),'report');
-const reportEnv={...env,DB:{prepare(sql){assert.match(sql,/json_each/);return {bind(ids){assert.deepEqual(JSON.parse(ids),[40]);return {async all(){return {results:[{id:40,kejohanan_id:26,tempat:'Padang Ujian'}]};}};}};}},
- JFA_C13_SERVICE:{async fetch(){return Response.json({data:{records:[{fixture_id:40,tournament_id:26},{fixture_id:40,tournament_id:27}],c12Records:[{fixture_id:40,tournament_id:26}]}});}}};
+const reportEnv={...env,DB:{prepare(sql){assert.match(sql,/json_each/);return {bind(ids){assert.deepEqual(JSON.parse(ids),[40,41]);return {async all(){return {results:[{id:40,kejohanan_id:26,tempat:'Padang Ujian'},{id:41,kejohanan_id:26,tempat:'Padang Kedua'}]};}};}};}},
+ JFA_C13_SERVICE:{async fetch(){return Response.json({data:{records:[{fixture_id:40,tournament_id:26},{fixture_id:40,tournament_id:27}],c12Records:[{fixture_id:40,tournament_id:26}],matches:[{fixture_id:41,tournament_id:26,finished:1,c13_ready_at:1793509200}]}});}}};
 const listing=await(await jfaC13(get('?view=admin'),reportEnv)).json();
 assert.equal(listing.data.records[0].venue_name,'Padang Ujian');
 assert.equal(listing.data.c12Records[0].venue_name,'Padang Ujian');
 assert.equal(listing.data.records[1].venue_name,null,'Venue must match both fixture and tournament');
+assert.deepEqual(listing.data.matches,[{fixture_id:41,tournament_id:26,finished:1,c13_ready_at:1793509200,venue_name:'Padang Kedua'}]);
 for(const form of ['C12','C13'])for(const mode of ['preview','download']){
  const bytes=new TextEncoder().encode('%PDF-original-'+form);
  const pdfEnv={...env,JFA_C13_SERVICE:{async fetch(){return new Response(bytes,{headers:{'Content-Type':'application/pdf','Content-Disposition':`${form==='C12'?'attachment':'inline'}; filename="${form}-original.pdf"`,'Cache-Control':'private, no-store'}});}}};

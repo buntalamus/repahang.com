@@ -1,0 +1,95 @@
+<section aria-label="Statistik Lantikan" class="space-y-4">
+  <label class="block rounded-xl border border-slate-200 bg-white p-4 text-sm font-semibold text-slate-800">
+    Kejohanan
+    <select [ngModel]="tournamentId()" (ngModelChange)="selectedId.set($event); search.set(''); filter.set('all')"
+      class="mt-2 block w-full max-w-lg rounded-lg border border-slate-300 px-3 py-2 font-normal">
+      <option [ngValue]="null" disabled>Pilih kejohanan</option>
+      @for (tournament of tournaments(); track tournament.id) {
+        <option [ngValue]="tournament.id">{{ tournament.nama }}</option>
+      }
+    </select>
+  </label>
+
+  @let current = state();
+  @if (current.status === 'loading') {
+    <app-loading message="Memuatkan statistik lantikan..." />
+  } @else if (current.status === 'error') {
+    <p role="alert" class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{{ current.message }}</p>
+  } @else if (current.status === 'idle') {
+    <p class="text-sm text-slate-600">Pilih kejohanan untuk melihat statistik lantikan.</p>
+  } @else if (current.status === 'ready') {
+    @let summary = current.data.ringkasan;
+    <dl class="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+      @for (metric of [
+        { label: 'Jumlah tugasan', value: summary.jumlah },
+        { label: 'Diterima', value: summary.diterima },
+        { label: 'Belum jawab', value: summary.belum_jawab },
+        { label: 'Perlawanan dengan lantikan', value: summary.perlawanan },
+        { label: 'Pegawai pool belum dilantik', value: summary.pegawai_belum_dilantik },
+        { label: 'Padanan pegawai dan pasukan berulang', value: summary.padanan_berulang }
+      ]; track metric.label) {
+        <div class="rounded-xl border border-slate-200 bg-white p-3">
+          <dt class="text-xs font-medium text-slate-600">{{ metric.label }}</dt>
+          <dd class="mt-1 text-xl font-bold tabular-nums text-slate-900">{{ metric.value }}</dd>
+        </div>
+      }
+    </dl>
+
+    <div class="rounded-xl border border-slate-200 bg-white">
+      <div class="flex flex-wrap gap-3 border-b border-slate-200 p-3">
+        <input type="search" aria-label="Cari pegawai, daerah atau pasukan berulang"
+          placeholder="Cari pegawai, daerah atau pasukan berulang"
+          [ngModel]="search()" (ngModelChange)="search.set($event)"
+          class="min-w-0 flex-1 basis-56 rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+        <select aria-label="Tapis pegawai" [ngModel]="filter()" (ngModelChange)="filter.set($event)"
+          class="rounded-lg border border-slate-300 px-3 py-2 text-sm">
+          <option value="all">Semua pegawai</option>
+          <option value="repeated">Pasukan berulang</option>
+          <option value="unassigned">Belum dilantik</option>
+        </select>
+      </div>
+      <div role="region" aria-label="Statistik setiap pegawai" tabindex="0" class="overflow-x-auto">
+        <table class="w-full min-w-[36rem] text-left text-sm">
+          <thead class="bg-slate-50 text-xs text-slate-700">
+            <tr>
+              <th scope="col" class="px-4 py-3">Pegawai</th>
+              <th scope="col" class="px-3 py-3 text-right">Jumlah tugasan</th>
+              <th scope="col" class="px-3 py-3 text-right">Diterima</th>
+              <th scope="col" class="px-3 py-3 text-right">Belum jawab</th>
+              <th scope="col" class="px-4 py-3">Pasukan berulang</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">
+            @for (official of visibleOfficials(); track official.id) {
+              <tr>
+                <th scope="row" class="px-4 py-3 font-semibold text-slate-900">
+                  {{ official.nama_penuh }}
+                  @if (official.daerah) { <span class="block text-xs font-normal text-slate-600">{{ official.daerah }}</span> }
+                </th>
+                <td class="px-3 py-3 text-right font-semibold tabular-nums">{{ official.jumlah }}</td>
+                <td class="px-3 py-3 text-right tabular-nums">{{ official.diterima }}</td>
+                <td class="px-3 py-3 text-right tabular-nums">{{ official.belum_jawab }}</td>
+                <td class="px-4 py-3">
+                  <div class="flex flex-wrap gap-1">
+                    @for (team of official.pasukan_berulang; track team.pasukan + '|' + team.kategori) {
+                      <span class="rounded bg-amber-100 px-2 py-1 text-xs font-medium text-amber-900">
+                        {{ team.pasukan }} {{ team.kategori ? '(' + team.kategori + ')' : '' }} · {{ team.jumlah }}×
+                      </span>
+                    } @empty {
+                      <span class="text-slate-500">—</span>
+                    }
+                  </div>
+                </td>
+              </tr>
+            } @empty {
+              <tr><td colspan="5" class="p-5 text-center text-slate-600">Tiada pegawai sepadan.</td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      <p class="border-t border-slate-200 px-4 py-3 text-xs text-slate-600">
+        Satu tugasan dikira bagi setiap pegawai dan perlawanan. Kekerapan pasukan menggunakan lantikan yang diterima.
+      </p>
+    </div>
+  }
+</section>

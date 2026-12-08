@@ -4,8 +4,8 @@ import {c13BrowserAccess,c13BrowserRequest,c13BrowserRedirect,c13LaunchUrl} from
 
 interface AdminReport {fixture_id?:unknown;tournament_id?:unknown;venue_name?:string|null}
 async function adminReportVenues(response:Response,env:Env):Promise<Response>{
-  const payload=await response.json() as {data?:{records?:AdminReport[];c12Records?:AdminReport[]}};
-  const reports=[...(payload.data?.records??[]),...(payload.data?.c12Records??[])];
+  const payload=await response.json() as {data?:{records?:AdminReport[];c12Records?:AdminReport[];matches?:AdminReport[]}};
+  const reports=[...(payload.data?.records??[]),...(payload.data?.c12Records??[]),...(payload.data?.matches??[])];
   const ids=[...new Set(reports.map(r=>Number(r.fixture_id)).filter(id=>Number.isSafeInteger(id)&&id>0))];
   if(ids.length){
     const rows=await env.DB.prepare('SELECT id,kejohanan_id,tempat FROM jadual_perlawanan WHERE id IN (SELECT value FROM json_each(?))')

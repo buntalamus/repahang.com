@@ -12,6 +12,7 @@ import { C13ReportsComponent } from '../../../shared/components/c13-reports/c13-
 import { ConfirmModalComponent } from '../../../shared/components/confirm-modal/confirm-modal.component';
 import { matchesJadualSearch } from './jadual-search';
 import { JadualDayFilterComponent, type JadualDayOption } from './jadual-day-filter.component';
+import { AppointmentStatisticsComponent } from './appointment-statistics.component';
 import { teamRegionCaution, type RefereeOrigin, type MatchTeamOrigins } from './team-region-caution';
 import * as XLSX from 'xlsx';
 
@@ -37,6 +38,37 @@ interface AppointmentPoolOfficial extends RefereeOrigin {
   app_linked: number;
   jumlah_lantikan_kejohanan: number;
   sejarah_lantikan_pasukan?: { pasukan: string; jumlah: number }[];
+}
+
+interface AssessmentFixture {
+  jadual_id: number;
+  no_perlawanan: string;
+  tarikh: string;
+  masa: string | null;
+  pasukan_home: string;
+  pasukan_away: string;
+  nama_penilai: string | null;
+  status: string;
+}
+
+interface SubmittedAssessment extends AssessmentFixture {
+  id: number;
+  pegawai: { id: number; jawatan: string; nama_pengadil: string; markah: number | string | null }[];
+  pengesahan: { pengesahan_status?: string } | null;
+}
+
+interface PendingAssessment extends AssessmentFixture {
+  lantikan_id: number | null;
+  no_telefon: string;
+  pegawai_luar: number;
+  ra_form_url: string | null;
+  boleh_sedia_pautan: boolean;
+}
+
+interface TournamentAssessmentOverview {
+  ringkasan: { jumlah_perlawanan: number; dihantar: number; belum_dihantar: number };
+  laporan: SubmittedAssessment[];
+  tertunggak: PendingAssessment[];
 }
 
 interface LantikanAuditEvent {
@@ -148,7 +180,8 @@ interface PengerusiCandidate {
 
 @Component({
   selector: 'app-lantikan-pengadil',
-  imports: [FormsModule, DatePipe, SlicePipe, LoadingComponent, ConfirmModalComponent, C13ReportsComponent, JadualDayFilterComponent],
+  imports: [FormsModule, DatePipe, SlicePipe, LoadingComponent, ConfirmModalComponent, C13ReportsComponent,
+    JadualDayFilterComponent, AppointmentStatisticsComponent],
   templateUrl: './lantikan-pengadil.component.html',
   styles: [`
     .region-caution { background-color: #fee2e2; }
@@ -175,7 +208,8 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
     { id: 'jadual-lantikan', label: 'Jadual Lantikan' },
     { id: 'penilaian',       label: 'Laporan Penilaian' },
     { id: 'laporan-perlawanan',label:'Laporan Perlawanan' },
-  ].filter(tab=>!this.isDistrict || !['penilaian','laporan-perlawanan'].includes(tab.id));
+    { id: 'statistik-lantikan', label: 'Statistik Lantikan' },
+  ].filter(tab=>!this.isDistrict || !['penilaian','laporan-perlawanan','statistik-lantikan'].includes(tab.id));
   activeTab = 'kejohanan';
 
   jawatanList = ['Pengadil', 'Penolong Pengadil 1', 'Penolong Pengadil 2', 'Pegawai ke4', 'Penilai Pengadil'];
@@ -441,7 +475,10 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
     this.jadualError.set('');
     this.jadualLantikanError.set('');
   }
-  ngOnDestroy(): void { this.cancelTournamentRequests(); }
+  ngOnDestroy(): void {
+    this.cancelTournamentRequests();
+    this.laporanRequest?.unsubscribe();
+  }
   changeAppointmentSource(source:'all' | 'admin' | 'pp'): void {
     if (this.appointmentSource()===source) return;
     this.appointmentSource.set(source);
@@ -658,13 +695,15 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
 
   // Laporan
   loadingLaporan = false;
-  laporanList: any[] = [];
+  laporanError = '';
+  private laporanRequest?: Subscription;
+  laporanRingkasan: TournamentAssessmentOverview['ringkasan'] | null = null;
+  laporanList: SubmittedAssessment[] = [];
   laporanSearch = '';
-  laporanKejohananFilter = '';
-  // 'tertunggak' lists accepted RA appointments whose report is missing or still a draft.
+  laporanKejohananFilter: number | null = null;
+  laporanStatusFilter = '';
   laporanView: 'laporan' | 'tertunggak' = 'laporan';
-  loadingTertunggak = false;
-  tertunggakList: any[] = [];
+  tertunggakList: PendingAssessment[] = [];
   showLaporanModal = false;
   laporanDetail: any = null;
   loadingLaporanDetail = false;
@@ -684,8 +723,6 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
 
   ngOnInit(): void {
     this.loadKejohanan();
-    this.loadLaporan();
-    this.loadTertunggak();
   }
 
   // ===================== KEJOHANAN =====================
@@ -900,7 +937,6 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
         this.showPengerusiModal = false;
         this.toast.show(res.message || 'Pengerusi Pengadil berjaya ditetapkan.', 'success');
         this.loadPengerusi(this.selectedKejohanan!.id);
-        this.loadLaporan();
       },
       error: (err) => {
         this.savingPengerusi = false;
@@ -2095,80 +2131,50 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
 
   // ===================== LAPORAN =====================
 
-  get laporanKejohananOptions(): Array<{ id: number; nama: string }> {
-    const options = new Map<number, string>();
-    [...this.laporanList, ...this.tertunggakList].forEach(laporan => {
-      const id = Number(laporan.kejohanan_id);
-      if (id && laporan.nama_kejohanan) {
-        options.set(id, laporan.nama_kejohanan);
-      }
-    });
-    return Array.from(options, ([id, nama]) => ({ id, nama }))
-      .sort((a, b) => a.nama.localeCompare(b.nama, 'ms'));
+  openAssessmentReports(): void {
+    this.laporanKejohananFilter ??= this.selectedKejohananId;
+    this.loadLaporan();
   }
 
-  get filteredLaporan(): any[] {
-    let list = this.laporanList;
-
-    if (this.laporanKejohananFilter) {
-      const kejohananId = Number(this.laporanKejohananFilter);
-      list = list.filter(laporan => Number(laporan.kejohanan_id) === kejohananId);
-    }
-
-    const search = this.laporanSearch.trim().toLowerCase();
-    if (search) {
-      list = list.filter(laporan => {
-        const pegawai = (laporan.pegawai || [])
-          .map((item: any) => item.nama_pengadil || '')
-          .join(' ');
-        const searchable = [
-          laporan.nama_kejohanan,
-          laporan.no_perlawanan,
-          laporan.pasukan_home,
-          laporan.pasukan_away,
-          laporan.nama_penilai,
-          pegawai,
-        ].join(' ').toLowerCase();
-        return searchable.includes(search);
-      });
-    }
-
-    return list;
+  selectAssessmentTournament(id: number): void {
+    this.laporanKejohananFilter = id;
+    this.clearLaporanFilters();
+    this.loadLaporan();
   }
 
-  get filteredTertunggak(): any[] {
-    let list = this.tertunggakList;
-    if (this.laporanKejohananFilter) {
-      const kejohananId = Number(this.laporanKejohananFilter);
-      list = list.filter(row => Number(row.kejohanan_id) === kejohananId);
-    }
+  setAssessmentView(view: 'laporan' | 'tertunggak'): void {
+    this.laporanView = view;
+    this.laporanStatusFilter = '';
+  }
+
+  get laporanStatusOptions(): string[] {
+    const statuses = this.laporanView === 'laporan'
+      ? this.laporanList.map(laporan => this.getLaporanWorkflowLabel(laporan))
+      : this.tertunggakList.map(laporan => laporan.status);
+    return [...new Set(statuses)].sort((a, b) => a.localeCompare(b, 'ms'));
+  }
+
+  get filteredLaporan(): SubmittedAssessment[] {
     const search = this.laporanSearch.trim().toLowerCase();
-    if (search) {
-      list = list.filter(row => [
-        row.nama_kejohanan,
-        row.no_perlawanan,
-        row.pasukan_home,
-        row.pasukan_away,
-        row.nama_penilai,
-        row.no_telefon,
-      ].join(' ').toLowerCase().includes(search));
-    }
-    return list;
+    return this.laporanList.filter(laporan =>
+      (!this.laporanStatusFilter || this.getLaporanWorkflowLabel(laporan) === this.laporanStatusFilter)
+      && [laporan.no_perlawanan,laporan.pasukan_home,laporan.pasukan_away,laporan.nama_penilai,
+        ...laporan.pegawai.map(pegawai => pegawai.nama_pengadil)]
+        .join(' ').toLowerCase().includes(search));
+  }
+
+  get filteredTertunggak(): PendingAssessment[] {
+    const search = this.laporanSearch.trim().toLowerCase();
+    return this.tertunggakList.filter(row =>
+      (!this.laporanStatusFilter || row.status === this.laporanStatusFilter)
+      && [row.no_perlawanan,row.pasukan_home,row.pasukan_away,row.nama_penilai,row.no_telefon]
+        .join(' ').toLowerCase().includes(search));
   }
 
   daysSinceMatch(tarikh: string): number {
     const match = new Date(`${tarikh}T00:00:00+08:00`).getTime();
     const today = new Date(new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kuala_Lumpur' }) + 'T00:00:00+08:00').getTime();
     return Math.max(0, Math.round((today - match) / 86_400_000));
-  }
-
-  loadTertunggak(): void {
-    if (this.isDistrict) return;
-    this.loadingTertunggak = true;
-    this.api.get<any>('laporan-penilaian.php', { tertunggak: '1' }).subscribe({
-      next: (res) => { this.tertunggakList = res.data || []; this.loadingTertunggak = false; },
-      error: () => this.loadingTertunggak = false,
-    });
   }
 
   prepareRaFormLink(lantikanId: number): void {
@@ -2178,7 +2184,7 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
     }).subscribe({
       next: (res) => {
         this.toast.show(res.message, 'success');
-        this.loadTertunggak();
+        this.loadLaporan();
       },
       error: (err) => this.toast.apiError(err, 'Ralat menyediakan pautan.'),
     });
@@ -2186,15 +2192,32 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
 
   clearLaporanFilters(): void {
     this.laporanSearch = '';
-    this.laporanKejohananFilter = '';
+    this.laporanStatusFilter = '';
   }
 
   loadLaporan(): void {
-    if (this.isDistrict) return;
+    if (this.isDistrict || !this.laporanKejohananFilter) return;
+    this.laporanRequest?.unsubscribe();
+    this.laporanRingkasan = null;
+    this.laporanList = [];
+    this.tertunggakList = [];
+    this.laporanError = '';
     this.loadingLaporan = true;
-    this.api.get<any>('laporan-penilaian.php').subscribe({
-      next: (res) => { this.laporanList = res.data || []; this.loadingLaporan = false; },
-      error: () => this.loadingLaporan = false,
+    this.laporanRequest = this.api.get<{ data: TournamentAssessmentOverview }>('laporan-penilaian.php', {
+      kejohanan_id: String(this.laporanKejohananFilter),
+    }).subscribe({
+      next: ({data}) => {
+        this.laporanRingkasan = data.ringkasan;
+        this.laporanList = data.laporan;
+        this.tertunggakList = data.tertunggak;
+        this.loadingLaporan = false;
+        this.cdr.markForCheck();
+      },
+      error: error => {
+        this.laporanError = error?.error?.message || 'Laporan penilaian gagal dimuatkan.';
+        this.loadingLaporan = false;
+        this.cdr.markForCheck();
+      },
     });
   }
 
@@ -2329,10 +2352,10 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
 
   getMarkahClass(markah: any): string {
     const m = parseFloat(markah);
-    if (isNaN(m)) return 'text-slate-400';
-    if (m >= 8.3) return 'text-emerald-600';
-    if (m >= 7.5) return 'text-amber-600';
-    return 'text-rose-600';
+    if (isNaN(m)) return 'text-slate-600';
+    if (m >= 8.3) return 'text-emerald-700';
+    if (m >= 7.5) return 'text-amber-800';
+    return 'text-rose-700';
   }
 
   onConfirmed(): void {

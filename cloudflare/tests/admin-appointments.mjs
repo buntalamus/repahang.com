@@ -6,12 +6,15 @@ import {bundle,openDatabase} from './_harness.mjs';
 
 globalThis.appointmentSql = await bundle(`
   export {activeOfficialSql,MATCH_YEAR_SQL} from '../src/appointment-eligibility';
+  export {ACTIVE_TOURNAMENT_APPOINTMENT_SQL,officialKey} from '../src/appointment-statistics';
   export {appChannelSql} from '../src/channels';
   export {hasMatchStarted} from '../src/php/lantikan-helper';`);
 
 const source=readFileSync(new URL('../src/admin-appointments.ts',import.meta.url),'utf8')
   .replace("import { activeOfficialSql, MATCH_YEAR_SQL } from './appointment-eligibility';", 'const {activeOfficialSql,MATCH_YEAR_SQL}=globalThis.appointmentSql;')
   .replace("import { appChannelSql } from './channels';", 'const {appChannelSql}=globalThis.appointmentSql;')
+  .replace("import { ACTIVE_TOURNAMENT_APPOINTMENT_SQL, officialKey, type OfficialIds } from './appointment-statistics';",
+    'const {ACTIVE_TOURNAMENT_APPOINTMENT_SQL,officialKey}=globalThis.appointmentSql;')
   .replace("import { authorizeAppointmentResource, districtOf, localOfficialSql } from './appointment-access';", `const authorizeAppointmentResource=async(_r,_e,u)=>u.role==='Admin'?null:Response.json({error:true},{status:403}); const districtOf=()=>0; const localOfficialSql=()=>'';`)
   .replace("import {currentUser,json} from './auth';",`
     const currentUser=async()=>globalThis.appointmentUser;
@@ -27,6 +30,13 @@ const compiled=ts.transpileModule(source,{
   compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext},
 }).outputText;
 const {adminAppointments}=await import(`data:text/javascript,${encodeURIComponent(compiled)}`);
+const statisticsModule=ts.transpileModule(
+  readFileSync(new URL('../src/appointment-statistics.ts',import.meta.url),'utf8')
+    .replace("import { currentUser, json } from './auth';",
+      'const currentUser=async()=>globalThis.appointmentUser; const json=(body,status=200)=>Response.json(body,{status});'),
+  {compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}},
+).outputText;
+const {appointmentStatistics}=await import(`data:text/javascript,${encodeURIComponent(statisticsModule)}`);
 const db=new DatabaseSync(':memory:');
 db.exec(`
   CREATE TABLE kejohanan(id INTEGER PRIMARY KEY,peringkat_kejohanan TEXT);
@@ -89,7 +99,7 @@ assert.equal(payload.data[1].daerah,'Kuantan');
 assert.equal(payload.data[1].negeri,'Pahang');
 assert.equal(payload.referees.length,2);
 assert.ok(payload.referees.every((item)=>item.sejarah_lantikan_pasukan.length===0));
-assert.equal(payload.referees.find((item)=>item.pengadil_id===3).jumlah_lantikan_kejohanan,2);
+assert.equal(payload.referees.find((item)=>item.pengadil_id===3).jumlah_lantikan_kejohanan,1);
 assert.equal(payload.referees.find((item)=>item.pengadil_luar_id===8).wilayah,'Kuantan');
 assert.equal(payload.referees.find((item)=>item.pengadil_id===3).contact_channel_required,1);
 assert.equal(payload.referees.find((item)=>item.pengadil_id===3).inactive_official,0);
@@ -122,7 +132,8 @@ db.exec(`
     (20,7,'B16','Pasukan A','Pasukan B','2099-01-20','15:50','Disahkan'),
     (21,8,'B18','Pasukan A','Pasukan B','2099-01-20','15:55','Disahkan'),
     (22,7,'B18','Pasukan B','G','2099-01-17','18:00','Selesai'),
-    (23,7,'B18','Pasukan A','Pasukan B','2099-01-20','16:00','Disahkan');
+    (23,7,'B18','Pasukan A','Pasukan B','2099-01-20','16:00','Disahkan'),
+    (24,7,'B18','C','D','2099-01-20','17:00','Disahkan');
   INSERT INTO lantikan_pengadil(jadual_id,jawatan,status,pengadil_id,pengadil_luar_id) VALUES
     (12,'Penilai Pengadil','Diterima',NULL,8),
     (13,'Pengadil','Diterima',3,NULL),
@@ -139,14 +150,43 @@ db.exec(`
     (20,'Penilai Pengadil','Diterima',NULL,8),
     (21,'Penilai Pengadil','Diterima',NULL,8),
     (22,'Penilai Pengadil','Diterima',NULL,8),
-    (23,'Penilai Pengadil','Diterima',NULL,8);
+    (23,'Penilai Pengadil','Diterima',NULL,8),
+    (24,'Pengadil','Diterima',4,NULL);
+  INSERT INTO users(id,nama_penuh) VALUES(4,'Abdul'),(5,'Zulkifli');
+  INSERT INTO pool_pengadil VALUES(3,7,4,NULL),(4,7,5,NULL);
 `);
 refreshed=await (await adminAppointments(new Request(url),env)).json();
+assert.deepEqual(refreshed.referees.map(r=>[r.pengadil_id ?? r.pengadil_luar_id,r.jumlah_lantikan_kejohanan]),[
+  [5,0],[4,1],[8,9],[3,4],
+], 'Prior team exposure precedes workload, and workload precedes alphabetical order');
 assert.deepEqual(refreshed.referees.find(r=>r.pengadil_id===3).sejarah_lantikan_pasukan,[
   {pasukan:'Pasukan A',jumlah:2},{pasukan:'Pasukan B',jumlah:1},
 ]);
 assert.deepEqual(refreshed.referees.find(r=>r.pengadil_luar_id===8).sejarah_lantikan_pasukan,[
   {pasukan:'Pasukan A',jumlah:1},{pasukan:'Pasukan B',jumlah:1},
+]);
+const statisticsUrl='https://staging.example.test/api/statistik-lantikan.php?kejohanan_id=7';
+const statisticsRequest=new Request(statisticsUrl);
+const readsBeforeStats=reads;
+globalThis.appointmentUser=null;
+assert.equal((await appointmentStatistics(statisticsRequest,env)).status,401);
+globalThis.appointmentUser={id:2,role:'PP Daerah'};
+assert.equal((await appointmentStatistics(statisticsRequest,env)).status,403);
+assert.equal(reads,readsBeforeStats);
+globalThis.appointmentUser={id:1,role:'Admin'};
+assert.equal((await appointmentStatistics(new Request(statisticsUrl.replace('=7','=99')),env)).status,404);
+const statisticsResponse=await appointmentStatistics(statisticsRequest,env);
+assert.equal(statisticsResponse.status,200);
+const stats=(await statisticsResponse.json()).data;
+assert.deepEqual(stats.ringkasan,{
+  jumlah:14,diterima:12,belum_jawab:2,perlawanan:11,pegawai_belum_dilantik:1,padanan_berulang:4,
+});
+assert.deepEqual(stats.pegawai.map(r=>[r.id,r.jumlah]),[[':8',9],['3:',4],['4:',1],['5:',0]]);
+assert.deepEqual(stats.pegawai[0].pasukan_berulang,[
+  {pasukan:'Pasukan A',kategori:'B18',jumlah:4},{pasukan:'Pasukan B',kategori:'B18',jumlah:4},
+]);
+assert.deepEqual(stats.pegawai[1].pasukan_berulang.map(r=>[r.pasukan.toLowerCase(),r.kategori,r.jumlah]),[
+  ['pasukan a','B18',3],['pasukan b','B18',2],
 ]);
 db.close();
 const snapshotPath=new URL('../../output/cloudflare/refpahang_2026-10-13_hanafi51_v2.sqlite',import.meta.url);

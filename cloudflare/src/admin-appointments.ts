@@ -5,14 +5,14 @@ import {currentUser,json} from './auth';
 import {appointmentWritesEnabled,lantikanWrite} from './lantikan-write';
 import {autoTolakLantikanTertunggak,retryPendingKupCrewNotifications,hasMatchStarted} from './php/lantikan-helper';
 import {auditMetaFrom} from './php/lantikan-audit';
+import { ACTIVE_TOURNAMENT_APPOINTMENT_SQL, officialKey, type OfficialIds } from './appointment-statistics';
 import type {Env} from './types';
 
 type Tournament = {kejohanan_id:number;peringkat_kejohanan:string;tarikh:string;masa:string|null};
-type OfficialIds = {pengadil_id:number|null;pengadil_luar_id:number|null};
-type PoolOfficial = OfficialIds & Record<string,unknown> & {daerah:string|null;negeri:string|null};
+type PoolOfficial = OfficialIds & Record<string,unknown> & {
+  nama_penuh:string|null;daerah:string|null;negeri:string|null;jumlah_lantikan_kejohanan:number;
+};
 type TeamHistory = {pasukan:string;jumlah:number};
-
-const officialKey = (official:OfficialIds) => `${official.pengadil_id ?? ''}:${official.pengadil_luar_id ?? ''}`;
 
 /** Admin match assignment view and the write actions of api/lantikan.php. */
 export async function adminAppointments(request:Request,env:Env):Promise<Response> {
@@ -65,6 +65,12 @@ export async function adminAppointments(request:Request,env:Env):Promise<Respons
         WHEN 'Penilai Pengadil' THEN 5 ELSE 6 END,lp.id
     `).bind(jadualId).all(),
     env.DB.prepare(`
+      WITH workload AS (
+        SELECT lp.pengadil_id,lp.pengadil_luar_id,COUNT(DISTINCT lp.jadual_id) AS jumlah
+        FROM jadual_perlawanan jp JOIN lantikan_pengadil lp ON lp.jadual_id=jp.id
+        WHERE jp.kejohanan_id=? AND ${ACTIVE_TOURNAMENT_APPOINTMENT_SQL}
+        GROUP BY lp.pengadil_id,lp.pengadil_luar_id
+      )
       SELECT pp.id AS pool_id,pp.pengadil_id,pp.pengadil_luar_id,
         CASE WHEN pp.pengadil_id IS NOT NULL THEN u.nama_penuh ELSE pl.nama END AS nama_penuh,
         CASE WHEN pp.pengadil_id IS NOT NULL THEN u.no_telefon ELSE pl.no_tel END AS no_telefon,
@@ -80,18 +86,14 @@ export async function adminAppointments(request:Request,env:Env):Promise<Respons
         CASE WHEN pp.pengadil_id IS NOT NULL THEN 'Berdaftar' ELSE 'Luar' END AS jenis_sumber,
         CASE WHEN pp.pengadil_id IS NOT NULL THEN u.daerah ELSE pl.daerah END AS daerah,
         CASE WHEN pp.pengadil_id IS NOT NULL THEN u.negeri ELSE pl.negeri END AS negeri,
-        (SELECT COUNT(*) FROM lantikan_pengadil lp2
-          JOIN jadual_perlawanan jp2 ON jp2.id=lp2.jadual_id
-          WHERE jp2.kejohanan_id=pp.kejohanan_id
-            AND ((pp.pengadil_id IS NOT NULL AND lp2.pengadil_id=pp.pengadil_id)
-              OR (pp.pengadil_luar_id IS NOT NULL AND lp2.pengadil_luar_id=pp.pengadil_luar_id)))
-          AS jumlah_lantikan_kejohanan
+        COALESCE(workload.jumlah,0) AS jumlah_lantikan_kejohanan
       FROM pool_pengadil pp
       JOIN jadual_perlawanan jp ON jp.kejohanan_id=pp.kejohanan_id AND jp.id=?
       LEFT JOIN users u ON u.id=pp.pengadil_id
       LEFT JOIN pengadil_luar pl ON pl.id=pp.pengadil_luar_id
-      WHERE pp.kejohanan_id=? ${user.role==='PP Daerah' ? `AND pp.pengadil_luar_id IS NULL AND ${localOfficialSql('u')}` : ''} ORDER BY nama_penuh ASC
-    `).bind(jadualId,tournament.kejohanan_id,...(user.role==='PP Daerah' ? [districtOf(user)] : [])).all<PoolOfficial>(),
+      LEFT JOIN workload ON workload.pengadil_id IS pp.pengadil_id AND workload.pengadil_luar_id IS pp.pengadil_luar_id
+      WHERE pp.kejohanan_id=? ${user.role==='PP Daerah' ? `AND pp.pengadil_luar_id IS NULL AND ${localOfficialSql('u')}` : ''}
+    `).bind(tournament.kejohanan_id,jadualId,tournament.kejohanan_id,...(user.role==='PP Daerah' ? [districtOf(user)] : [])).all<PoolOfficial>(),
     env.DB.prepare(`
       WITH target AS (
         SELECT kejohanan_id,tarikh,time(masa) AS masa,kategori,pasukan_home,pasukan_away
@@ -128,10 +130,17 @@ export async function adminAppointments(request:Request,env:Env):Promise<Respons
   }
   const state=tournament.peringkat_kejohanan==='Negeri';
   const started=hasMatchStarted(tournament.tarikh,tournament.masa ?? '');
-  return json({error:false,data:assignments.results,
-    referees:pool.results.map((official)=>({...official,
-      sejarah_lantikan_pasukan:historyByOfficial.get(officialKey(official)) ?? [],
-      contact_channel_required:started ? 0 : official.contact_channel_required,
-      wilayah:(state ? official.daerah : official.negeri) || '-'})),
+  const referees=pool.results.map((official)=>{
+    const history=historyByOfficial.get(officialKey(official)) ?? [];
+    return {
+      recentMatches:history.reduce((total,item)=>total+item.jumlah,0),
+      data:{...official,sejarah_lantikan_pasukan:history,
+        contact_channel_required:started ? 0 : official.contact_channel_required,
+        wilayah:(state ? official.daerah : official.negeri) || '-'},
+    };
+  }).sort((a,b)=>a.recentMatches-b.recentMatches
+    || a.data.jumlah_lantikan_kejohanan-b.data.jumlah_lantikan_kejohanan
+    || (a.data.nama_penuh ?? '').localeCompare(b.data.nama_penuh ?? '', 'ms'));
+  return json({error:false,data:assignments.results,referees:referees.map(official=>official.data),
     region_label:state ? 'Daerah' : 'Negeri'});
 }

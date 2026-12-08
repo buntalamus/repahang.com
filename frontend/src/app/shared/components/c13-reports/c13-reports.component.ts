@@ -1,8 +1,11 @@
-import { ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, inject, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, inject, signal, viewChild } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { DomSanitizer, type SafeResourceUrl } from '@angular/platform-browser';
+import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
+import { map, timer } from 'rxjs';
 import { ApiService } from '../../../core/services/api.service';
-import { groupMatchReports, type Report } from './match-reports';
+import { filterMatchReports, groupMatchReports, monitorMatchReports, REPORT_MONITORING_HOURS,
+  type MatchFixture, type Report, type ReportFilter } from './match-reports';
 
 @Component({
   selector: 'app-c13-reports',
@@ -14,13 +17,41 @@ export class C13ReportsComponent {
   private readonly api = inject(ApiService);
   private readonly sanitizer = inject(DomSanitizer);
   private readonly injector = inject(Injector);
+  private readonly destroyRef = inject(DestroyRef);
   private readonly previewDialog = viewChild.required<ElementRef<HTMLDialogElement>>('previewDialog');
   readonly preview = signal<{ report: Report; title: string; url: SafeResourceUrl } | null>(null);
   readonly loading = signal(true);
   readonly error = signal('');
   readonly query = signal('');
+  readonly filter = signal<ReportFilter>('all');
   readonly reports = signal<Report[]>([]);
-  readonly filtered = computed(() => groupMatchReports(this.reports(), this.query()));
+  readonly fixtures = signal<MatchFixture[] | null>(null);
+  readonly monitoringHours = REPORT_MONITORING_HOURS;
+  readonly filterOptions: { id: ReportFilter; label: string }[] = [
+    { id: 'all', label: 'Semua perlawanan' },
+    { id: 'attention', label: 'Perlu perhatian' },
+    { id: 'overdue', label: 'Lewat penghantaran' },
+    { id: 'missingC12', label: 'Belum C12' },
+    { id: 'missingC13', label: 'Belum C13' },
+    { id: 'complete', label: 'Kedua-dua lengkap' },
+    { id: 'sentC12', label: 'C12 dihantar' },
+    { id: 'sentC13', label: 'C13 dihantar' },
+  ];
+  private readonly now = toSignal(timer(0, 60_000).pipe(map(() => Date.now() / 1000)), {
+    initialValue: Date.now() / 1000,
+  });
+  private readonly groups = computed(() => groupMatchReports(this.reports(), this.fixtures() ?? []));
+  readonly rows = computed(() => {
+    const now = this.now();
+    return this.groups().map(group => monitorMatchReports(group, now));
+  });
+  readonly summary = computed(() => [
+    { id: 'all', label: 'Bilangan perlawanan', count: this.rows().length },
+    { id: 'sentC12', label: 'C12 dihantar', count: this.rows().filter(row => row.c12.length).length },
+    { id: 'sentC13', label: 'C13 dihantar', count: this.rows().filter(row => row.c13.length).length },
+    { id: 'attention', label: 'Perlu perhatian', count: this.rows().filter(row => row.attention).length },
+  ] as const);
+  readonly filtered = computed(() => filterMatchReports(this.rows(), this.query(), this.filter()));
 
   constructor() { this.load(); }
 
@@ -45,9 +76,12 @@ export class C13ReportsComponent {
   load(): void {
     this.loading.set(true);
     this.error.set('');
-    this.api.get<{ data: { records: Report[]; c12Records?: Report[] } }>('jfa-c13.php', { view: 'admin' }).subscribe({
+    this.api.get<{ data: { records: Report[]; c12Records?: Report[]; matches?: MatchFixture[] } }>(
+      'jfa-c13.php', { view: 'admin' },
+    ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: body => {
         this.reports.set([...body.data.records, ...(body.data.c12Records ?? [])]);
+        this.fixtures.set(body.data.matches ?? null);
         this.loading.set(false);
       },
       error: () => {

@@ -104,6 +104,47 @@ assert.equal(all.data[0].pengesahan.approval_token,undefined);
 assert.deepEqual(all.data[0].pengesahan.audit[0].details,{test:true});
 assert.equal((await (await assessmentReports(new Request(`${base}?kriteria=1`),env)).json()).data.Pengadil.kawalan.label,
   criteria.Pengadil.kawalan.label);
+db.exec(`
+  ALTER TABLE jadual_perlawanan ADD COLUMN status TEXT DEFAULT 'Disahkan';
+  ALTER TABLE users ADD COLUMN no_telefon TEXT;
+  ALTER TABLE pengadil_luar ADD COLUMN no_tel TEXT;
+  ALTER TABLE lantikan_pengadil ADD COLUMN penilaian_token TEXT;
+  INSERT INTO kejohanan VALUES(2,'Kejohanan B');
+  UPDATE jadual_perlawanan SET tarikh='2026-01-01' WHERE id=10;
+  INSERT INTO jadual_perlawanan VALUES
+    (11,1,'102','2026-01-02','16:00','C','D','Padang','Disahkan'),
+    (12,1,'103','2026-01-03','16:00','E','F','Padang','Disahkan'),
+    (13,1,'104','2026-01-04','16:00','G','H','Padang','Disahkan'),
+    (14,1,'105','2099-01-05','16:00','I','J','Padang','Disahkan'),
+    (15,1,'106','2026-01-06','16:00','K','L','Padang','Dibatalkan'),
+    (16,1,'107','2026-01-07','16:00','M','N','Padang','Ditangguhkan'),
+    (20,2,'201','2026-01-08','16:00','O','P','Padang','Disahkan');
+  INSERT INTO lantikan_pengadil VALUES
+    (24,12,1,NULL,'Penilai Pengadil','Belum Jawab','unavailable'),
+    (25,13,1,NULL,'Penilai Pengadil','Diterima','draft-token'),
+    (26,14,3,NULL,'Penilai Pengadil','Diterima',NULL);
+  INSERT INTO laporan_penilaian(id,jadual_id,lantikan_id,penilai_id,status) VALUES
+    (29,10,20,1,'Disahkan'),(32,10,20,1,'Draf'),(33,13,25,1,'Draf');
+`);
+globalThis.assessmentUser={id:1,role:'Penilai'};
+assert.equal((await assessmentReports(new Request(`${base}?kejohanan_id=1`),env)).status,403);
+globalThis.assessmentUser={id:9,role:'Admin'};
+assert.equal((await assessmentReports(new Request(`${base}?kejohanan_id=0`),env)).status,400);
+assert.equal((await assessmentReports(new Request(`${base}?kejohanan_id=99`),env)).status,404);
+const tournamentA=(await (await assessmentReports(new Request(`${base}?kejohanan_id=1`),env)).json()).data;
+assert.deepEqual(tournamentA.ringkasan,{jumlah_perlawanan:5,dihantar:1,belum_dihantar:3});
+assert.deepEqual(tournamentA.laporan.map(row=>row.id),[30],'Only the latest submitted report counts once per fixture');
+assert.equal(tournamentA.laporan[0].pegawai[0].nama_pengadil,'Pengadil R');
+assert.equal(tournamentA.laporan[0].pengesahan.pengesahan_status,'Menunggu');
+assert.equal(tournamentA.laporan[0].pengesahan.approval_url,undefined,'The list omits chair approval links');
+assert.deepEqual(tournamentA.tertunggak.map(row=>[row.jadual_id,row.status,row.boleh_sedia_pautan]),[
+  [13,'Draf',true],[12,'RA belum jawab',false],[11,'Tiada lantikan RA',false],
+]);
+assert.equal(tournamentA.tertunggak[0].ra_form_url,'https://staging.example.test/penilaian-borang.html?token=draft-token');
+assert.equal(tournamentA.tertunggak[1].ra_form_url,null);
+const tournamentB=(await (await assessmentReports(new Request(`${base}?kejohanan_id=2`),env)).json()).data;
+assert.deepEqual(tournamentB.ringkasan,{jumlah_perlawanan:1,dihantar:0,belum_dihantar:1});
+assert.deepEqual(tournamentB.tertunggak.map(row=>row.jadual_id),[20]);
 db.close();
 
 const snapshotPath=new URL('../../output/cloudflare/refpahang_2026-10-13_hanafi51_v2.sqlite',import.meta.url);
@@ -123,6 +164,15 @@ if (existsSync(snapshotPath)) {
   assert.equal((await admin.json()).data.length,91);
   const outstanding=await assessmentReports(new Request(`${base}?tertunggak=1`),snapshotEnv);
   assert.equal(outstanding.status,200,'outstanding RA list must match imported schema');
+  const {kejohanan_id}=snapshot.prepare('SELECT kejohanan_id FROM jadual_perlawanan WHERE id=?').get(report.jadual_id);
+  const scoped=await assessmentReports(new Request(`${base}?kejohanan_id=${kejohanan_id}`),snapshotEnv);
+  assert.equal(scoped.status,200,'tournament assessment must match imported schema');
+  const overview=(await scoped.json()).data;
+  const fixtureCount=snapshot.prepare(`SELECT COUNT(*) AS total FROM jadual_perlawanan
+    WHERE kejohanan_id=? AND COALESCE(status,'') NOT IN ('Dibatalkan','Ditangguhkan')`).get(kejohanan_id).total;
+  assert.equal(overview.ringkasan.jumlah_perlawanan,fixtureCount);
+  assert.equal(overview.ringkasan.dihantar,overview.laporan.length);
+  assert.equal(overview.ringkasan.belum_dihantar,overview.tertunggak.length);
   snapshot.close();
 }
 {
@@ -168,4 +218,4 @@ if (existsSync(snapshotPath)) {
   assert.equal('penilaian_token' in rows[1],false);
   pending.close();
 }
-console.log('assessment reports: role scoping, token redaction, GET modes, outstanding RA list and write gate passed');
+console.log('assessment reports: tournament scoped counts, role scoping, token redaction, GET modes, outstanding RA list and write gate passed');

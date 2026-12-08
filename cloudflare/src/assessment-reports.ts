@@ -200,6 +200,12 @@ export async function assessmentReports(request: Request, env: Env): Promise<Res
     if (!admin) return json({error:true,message:'Akses ditolak.'},403);
     return outstandingReports(env);
   }
+  if (params.has('kejohanan_id')) {
+    if (!admin) return json({error:true,message:'Akses ditolak.'},403);
+    const tournamentId = positiveId(params.get('kejohanan_id'));
+    if (!tournamentId) return json({error:true,message:'ID kejohanan tidak sah.'},400);
+    return tournamentReports(env, tournamentId);
+  }
   if (!admin) return json({error:true,message:'Parameter tidak sah.'},400);
   const status = params.get('status')?.trim() ?? '';
   const result = await env.DB.prepare(`
@@ -215,6 +221,58 @@ export async function assessmentReports(request: Request, env: Env): Promise<Res
     WHERE (?='' OR lp.status=?) ORDER BY jp.tarikh DESC
   `).bind(status,status).all<Row>();
   return json({error:false,data:await attachDetails(env,result.results,true)});
+}
+
+async function tournamentReports(env: Env, tournamentId: number): Promise<Response> {
+  const tournament = await env.DB.prepare('SELECT id FROM kejohanan WHERE id=?').bind(tournamentId).first();
+  if (!tournament) return json({error:true,message:'Kejohanan tidak dijumpai.'},404);
+  const {results} = await env.DB.prepare(`
+    SELECT jp.id AS jadual_id,jp.no_perlawanan,jp.tarikh,jp.masa,jp.pasukan_home,jp.pasukan_away,
+      COALESCE(datetime(jp.tarikh || ' ' || jp.masa) <= datetime('now','+8 hours'),0) AS sudah_bermula,
+      lap.id,lap.status,lap.tarikh_hantar,
+      COALESCE(u_pen.nama_penuh,pl_pen.nama) AS nama_penilai,
+      ra.id AS lantikan_id,ra.status AS status_lantikan,
+      COALESCE(NULLIF(trim(u_ra.nama_penuh),''),NULLIF(trim(pl_ra.nama),''),'Nama tidak direkodkan') AS nama_ra,
+      COALESCE(NULLIF(trim(u_ra.no_telefon),''),NULLIF(trim(pl_ra.no_tel),''),'') AS no_telefon,
+      CASE WHEN ra.pengadil_luar_id IS NOT NULL THEN 1 ELSE 0 END AS pegawai_luar,
+      CASE WHEN ra.status='Diterima' AND ${publishedAppointmentSql('ra')} THEN ra.penilaian_token END AS penilaian_token,
+      EXISTS(SELECT 1 FROM laporan_penilaian d WHERE d.jadual_id=jp.id AND d.lantikan_id=ra.id AND d.status='Draf') AS ada_draf
+    FROM jadual_perlawanan jp
+    LEFT JOIN laporan_penilaian lap ON lap.id=(SELECT l.id FROM laporan_penilaian l
+      WHERE l.jadual_id=jp.id AND l.status IN ('Dihantar','Disahkan') ORDER BY l.id DESC LIMIT 1)
+    LEFT JOIN users u_pen ON u_pen.id=lap.penilai_id
+    LEFT JOIN lantikan_pengadil la ON la.id=lap.lantikan_id
+    LEFT JOIN pengadil_luar pl_pen ON pl_pen.id=la.pengadil_luar_id
+    LEFT JOIN lantikan_pengadil ra ON ra.id=(SELECT r.id FROM lantikan_pengadil r
+      WHERE r.jadual_id=jp.id AND r.jawatan='Penilai Pengadil' AND r.status IN ('Diterima','Belum Jawab')
+      ORDER BY (r.status='Diterima') DESC,r.id DESC LIMIT 1)
+    LEFT JOIN users u_ra ON u_ra.id=ra.pengadil_id
+    LEFT JOIN pengadil_luar pl_ra ON pl_ra.id=ra.pengadil_luar_id
+    WHERE jp.kejohanan_id=? AND COALESCE(jp.status,'') NOT IN ('Dibatalkan','Ditangguhkan')
+    ORDER BY jp.tarikh DESC,jp.masa DESC,jp.id DESC
+  `).bind(tournamentId).all<Row>();
+  const reports: Row[] = [];
+  const pending: Row[] = [];
+  const base = baseUrl(env).replace(/\/+$/,'');
+  for (const row of results) {
+    const {id,jadual_id,no_perlawanan,tarikh,masa,pasukan_home,pasukan_away,nama_penilai} = row;
+    const fixture = {jadual_id,no_perlawanan,tarikh,masa,pasukan_home,pasukan_away};
+    if (id) {
+      reports.push({...fixture,id,nama_penilai,status:row.status,tarikh_hantar:row.tarikh_hantar});
+    } else if (row.sudah_bermula) {
+      const accepted = row.status_lantikan==='Diterima';
+      const token = String(row.penilaian_token ?? '').trim();
+      const status = accepted ? (row.ada_draf ? 'Draf' : 'Belum diisi')
+        : row.lantikan_id ? 'RA belum jawab' : 'Tiada lantikan RA';
+      pending.push({...fixture,lantikan_id:row.lantikan_id,nama_penilai:row.lantikan_id ? row.nama_ra : null,
+        no_telefon:row.no_telefon,pegawai_luar:row.pegawai_luar,status,
+        boleh_sedia_pautan:accepted,ra_form_url:token ? `${base}/penilaian-borang.html?token=${encodeURIComponent(token)}` : null});
+    }
+  }
+  return json({error:false,data:{
+    ringkasan:{jumlah_perlawanan:results.length,dihantar:reports.length,belum_dihantar:pending.length},
+    laporan:await attachDetails(env,reports,false),tertunggak:pending,
+  }});
 }
 
 /**

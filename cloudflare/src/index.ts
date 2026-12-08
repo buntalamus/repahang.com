@@ -22,6 +22,7 @@ import { changePassword } from './change-password';
 import { adminDashboardStats, adminDashboardTasks, adminProfile } from './admin-dashboard';
 import { appointments } from './appointments';
 import { adminAppointments } from './admin-appointments';
+import { appointmentStatistics } from './appointment-statistics';
 import { appointmentReply } from './appointment-reply';
 import { appointmentEmailLink } from './appointment-email-link';
 import { appointmentAudit } from './appointment-audit';
@@ -186,6 +187,7 @@ async function api(request: Request, env: Env, pathname: string, ctx: ExecutionC
   if (pathname === '/api/rekod-negeri-asal.php') return originRecords(request, env);
   if (pathname === '/api/lantikan-jawab.php') return appointmentReply(request, env);
   if (pathname === '/api/lantikan.php') return adminAppointments(request, env);
+  if (pathname === '/api/statistik-lantikan.php') return appointmentStatistics(request, env);
   if (pathname === '/api/lantikan-jawab-token.php') return appointmentEmailLink(request, env);
   if (pathname === '/api/telegram-webhook.php') return telegramWebhook(request, env);
   if (pathname === '/api/lantikan-audit.php') return appointmentAudit(request, env);

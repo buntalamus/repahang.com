@@ -20,7 +20,7 @@
   <div class="bg-white rounded-xl shadow-sm border border-slate-200">
     <div class="flex overflow-x-auto">
       @for (tab of tabs; track tab.id; let i = $index) {
-        <button (click)="activeTab = tab.id; tab.id === 'jadual-lantikan' && loadJadualLantikan()"
+        <button (click)="activeTab = tab.id; tab.id === 'jadual-lantikan' && loadJadualLantikan(); tab.id === 'penilaian' && openAssessmentReports()"
           class="flex items-center gap-2 px-5 py-4 text-sm font-medium whitespace-nowrap border-b-2 transition-colors"
           [class]="activeTab === tab.id
             ? 'border-pahang-black text-slate-900'
@@ -37,6 +37,9 @@
 
   <!-- ===================== TAB 1: KEJOHANAN ===================== -->
   @if (activeTab === 'laporan-perlawanan' && !isDistrict) { <app-c13-reports /> }
+  @if (activeTab === 'statistik-lantikan' && !isDistrict) {
+    <app-appointment-statistics [tournaments]="kejohananList" [initialTournamentId]="selectedKejohananId" />
+  }
   @if (activeTab === 'kejohanan') {
     <!-- Search & Filter Bar -->
     <div class="flex flex-col sm:flex-row gap-3 mb-4">
@@ -1653,46 +1656,63 @@
   @if (activeTab === 'penilaian') {
     <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
       <h2 class="text-base font-semibold text-slate-900">Laporan Penilaian</h2>
-      <div class="inline-flex rounded-lg border border-slate-300 bg-white p-0.5" role="group" aria-label="Paparan laporan penilaian">
-        <button type="button" (click)="laporanView = 'laporan'" [attr.aria-pressed]="laporanView === 'laporan'"
-          class="px-3 py-1.5 rounded-md text-xs font-medium transition"
-          [class]="laporanView === 'laporan' ? 'bg-pahang-black text-pahang-yellow' : 'text-slate-600 hover:bg-slate-50'">
-          Laporan diterima ({{ laporanList.length }})
-        </button>
-        <button type="button" (click)="laporanView = 'tertunggak'" [attr.aria-pressed]="laporanView === 'tertunggak'"
-          class="px-3 py-1.5 rounded-md text-xs font-medium transition"
-          [class]="laporanView === 'tertunggak' ? 'bg-pahang-black text-pahang-yellow' : 'text-slate-600 hover:bg-slate-50'">
-          Belum dihantar RA ({{ tertunggakList.length }})
-        </button>
-      </div>
+      <label class="flex w-full flex-wrap items-center gap-2 text-sm font-semibold text-slate-700 sm:w-auto">
+        Kejohanan
+        <select [ngModel]="laporanKejohananFilter" (ngModelChange)="selectAssessmentTournament($event)"
+          class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal sm:w-[320px]">
+          <option [ngValue]="null" disabled>Pilih kejohanan</option>
+          @for (kejohanan of kejohananList; track kejohanan.id) {
+            <option [ngValue]="kejohanan.id">{{ kejohanan.nama }}</option>
+          }
+        </select>
+      </label>
     </div>
 
-    @if (laporanView === 'tertunggak') {
-      <p class="text-xs text-slate-500 mb-3">
-        Perlawanan yang telah bermula dan RA telah menerima lantikan, tetapi laporan belum diisi atau masih Draf.
-        Hubungi RA atau salin pautan borang untuk dihantar kepada mereka.
-      </p>
-    }
-
-    @if (laporanView === 'laporan' ? loadingLaporan : loadingTertunggak) {
+    @if (!laporanKejohananFilter) {
+      <p class="text-sm text-slate-600">Pilih kejohanan untuk melihat laporan penilaian.</p>
+    } @else if (loadingLaporan) {
       <app-loading message="Memuatkan laporan..." />
-    } @else {
+    } @else if (laporanError) {
+      <div class="flex flex-wrap items-center gap-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
+        <p role="alert">{{ laporanError }}</p>
+        <button type="button" (click)="loadLaporan()" class="rounded-md border border-red-300 bg-white px-3 py-1.5 font-semibold">Muat semula</button>
+      </div>
+    } @else if (laporanRingkasan; as ringkasan) {
+      <div class="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-3" role="group" aria-label="Ringkasan penilaian kejohanan">
+        <div class="rounded-lg border border-slate-200 bg-white px-4 py-3 text-slate-900">
+          <p class="text-xs font-semibold text-slate-700">Jumlah perlawanan</p>
+          <p class="mt-1 text-xl font-bold tabular-nums">{{ ringkasan.jumlah_perlawanan }}</p>
+        </div>
+        <button type="button" (click)="setAssessmentView('laporan')" [attr.aria-pressed]="laporanView === 'laporan'"
+          class="rounded-lg border px-4 py-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2"
+          [class]="laporanView === 'laporan' ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 bg-white text-slate-900'">
+          <span class="block text-xs font-semibold">Laporan dihantar</span>
+          <span class="mt-1 block text-xl font-bold tabular-nums">{{ ringkasan.dihantar }}</span>
+        </button>
+        <button type="button" (click)="setAssessmentView('tertunggak')" [attr.aria-pressed]="laporanView === 'tertunggak'"
+          class="rounded-lg border px-4 py-3 text-left focus-visible:outline-2 focus-visible:outline-offset-2"
+          [class]="laporanView === 'tertunggak' ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 bg-white text-slate-900'">
+          <span class="block text-xs font-semibold">Belum dihantar</span>
+          <span class="mt-1 block text-xl font-bold tabular-nums">{{ ringkasan.belum_dihantar }}</span>
+        </button>
+      </div>
+      <p class="mb-3 text-xs text-slate-600">Belum dihantar dikira selepas perlawanan bermula. Perlawanan batal atau tangguh dikecualikan.</p>
       <div class="flex flex-col lg:flex-row gap-3 mb-4">
         <div class="relative flex-1">
           <span aria-hidden="true" class="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-lg text-slate-400">search</span>
           <input type="search" [(ngModel)]="laporanSearch"
             aria-label="Cari laporan penilaian"
-            placeholder="Cari kejohanan, perlawanan, pasukan, penilai atau pegawai..."
+            placeholder="Cari perlawanan, pasukan, penilai atau pegawai..."
             class="w-full pl-10 pr-4 py-2 border border-slate-300 rounded-lg text-sm bg-white" />
         </div>
-        <select [(ngModel)]="laporanKejohananFilter" aria-label="Tapis laporan mengikut kejohanan"
-          class="w-full lg:w-[320px] px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
-          <option value="">Semua Kejohanan</option>
-          @for (kejohanan of laporanKejohananOptions; track kejohanan.id) {
-            <option [value]="kejohanan.id">{{ kejohanan.nama }}</option>
+        <select [(ngModel)]="laporanStatusFilter" aria-label="Tapis status penilaian"
+          class="w-full lg:w-56 px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white">
+          <option value="">Semua status</option>
+          @for (status of laporanStatusOptions; track status) {
+            <option [value]="status">{{ status }}</option>
           }
         </select>
-        @if (laporanSearch || laporanKejohananFilter) {
+        @if (laporanSearch || laporanStatusFilter) {
           <button type="button" (click)="clearLaporanFilters()"
             class="px-3 py-2 text-sm text-slate-600 border border-slate-300 rounded-lg bg-white hover:bg-slate-50 transition">
             Set Semula
@@ -1702,11 +1722,10 @@
 
       @if (laporanView === 'tertunggak') {
         <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-          <div class="overflow-x-auto">
+          <div class="overflow-x-auto" role="region" aria-label="Perlawanan tanpa laporan penilaian" tabindex="0">
             <table class="w-full text-sm">
               <thead class="bg-slate-50 border-b border-slate-200">
                 <tr>
-                  <th class="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase">Kejohanan</th>
                   <th class="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase">Perlawanan</th>
                   <th class="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase">Penilai (RA)</th>
                   <th class="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase">Status</th>
@@ -1714,15 +1733,14 @@
                 </tr>
               </thead>
               <tbody class="divide-y divide-slate-100">
-                @for (row of filteredTertunggak; track row.lantikan_id) {
+                @for (row of filteredTertunggak; track row.jadual_id) {
                   <tr class="hover:bg-slate-50 transition-colors">
-                    <td class="px-4 py-3 text-xs text-slate-700">{{ row.nama_kejohanan }}</td>
                     <td class="px-4 py-3">
                       <p class="text-xs font-semibold">{{ row.no_perlawanan || '-' }} · {{ row.tarikh | date:'d MMM y' }}{{ row.masa ? ', ' + row.masa.slice(0, 5) : '' }}</p>
-                      <p class="text-xs text-slate-400">{{ row.pasukan_home }} vs {{ row.pasukan_away }}</p>
+                      <p class="text-xs text-slate-600">{{ row.pasukan_home }} vs {{ row.pasukan_away }}</p>
                     </td>
                     <td class="px-4 py-3">
-                      <p class="text-xs text-slate-700">{{ row.nama_penilai }}
+                      <p class="text-xs text-slate-700">{{ row.nama_penilai || '—' }}
                         @if (row.pegawai_luar) { <span class="ml-1 px-1.5 py-0.5 rounded text-[10px] bg-slate-100 text-slate-500">Luar</span> }
                       </p>
                       @if (row.no_telefon) {
@@ -1734,28 +1752,30 @@
                         [class]="row.status === 'Draf' ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-700'">
                         {{ row.status }}
                       </span>
-                      <p class="text-[10px] text-slate-400 mt-1">{{ daysSinceMatch(row.tarikh) === 0 ? 'Hari ini' : daysSinceMatch(row.tarikh) + ' hari lalu' }}</p>
+                      <p class="text-[10px] text-slate-600 mt-1">{{ daysSinceMatch(row.tarikh) === 0 ? 'Hari ini' : daysSinceMatch(row.tarikh) + ' hari lalu' }}</p>
                     </td>
                     <td class="px-4 py-3 text-center">
-                      @if (row.ra_form_url) {
-                        <button type="button" (click)="copyDirectLink(row.lantikan_id, 'ra_form_url', row.ra_form_url)"
-                          class="px-3 py-1 bg-white border border-slate-300 text-slate-600 hover:bg-slate-50 rounded text-xs transition shadow-sm">
-                          Salin pautan borang
-                        </button>
-                      } @else {
-                        <button type="button" (click)="prepareRaFormLink(row.lantikan_id)"
-                          class="px-3 py-1 bg-white border border-slate-300 text-slate-600 hover:bg-slate-50 rounded text-xs transition shadow-sm">
-                          Sediakan pautan
-                        </button>
+                      @if (row.lantikan_id && row.boleh_sedia_pautan) {
+                        @if (row.ra_form_url) {
+                          <button type="button" (click)="copyDirectLink(row.lantikan_id, 'ra_form_url', row.ra_form_url)"
+                            class="px-3 py-1 bg-white border border-slate-300 text-slate-600 hover:bg-slate-50 rounded text-xs transition shadow-sm">
+                            Salin pautan borang
+                          </button>
+                        } @else {
+                          <button type="button" (click)="prepareRaFormLink(row.lantikan_id)"
+                            class="px-3 py-1 bg-white border border-slate-300 text-slate-600 hover:bg-slate-50 rounded text-xs transition shadow-sm">
+                            Sediakan pautan
+                          </button>
+                        }
                       }
                     </td>
                   </tr>
                 } @empty {
                   <tr>
-                    <td colspan="5" class="px-4 py-16 text-center">
+                    <td colspan="4" class="px-4 py-16 text-center">
                       <span class="material-symbols-outlined text-4xl text-slate-300">task_alt</span>
-                      <p class="text-slate-400 text-sm mt-2">
-                        {{ tertunggakList.length === 0 ? 'Semua laporan RA telah dihantar.' : 'Tiada perlawanan sepadan dengan carian atau kejohanan dipilih.' }}
+                      <p class="text-slate-600 text-sm mt-2">
+                        {{ tertunggakList.length === 0 ? 'Tiada laporan tertunggak bagi perlawanan yang sudah bermula.' : 'Tiada perlawanan sepadan dengan tapisan.' }}
                       </p>
                     </td>
                   </tr>
@@ -1766,11 +1786,10 @@
         </div>
       } @else {
       <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
-        <div class="overflow-x-auto">
+        <div class="overflow-x-auto" role="region" aria-label="Laporan penilaian yang telah dihantar" tabindex="0">
           <table class="w-full text-sm">
             <thead class="bg-slate-50 border-b border-slate-200">
               <tr>
-                <th class="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase">Kejohanan</th>
                 <th class="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase">Perlawanan</th>
                 <th class="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase">Penilai</th>
                 <th class="px-4 py-3 text-left text-xs font-semibold text-slate-500 uppercase">Pegawai</th>
@@ -1781,10 +1800,9 @@
             <tbody class="divide-y divide-slate-100">
               @for (lap of filteredLaporan; track lap.id) {
                 <tr class="hover:bg-slate-50 transition-colors">
-                  <td class="px-4 py-3 text-xs text-slate-700">{{ lap.nama_kejohanan }}</td>
                   <td class="px-4 py-3">
                     <p class="text-xs font-semibold">{{ lap.no_perlawanan }}</p>
-                    <p class="text-xs text-slate-400">{{ lap.pasukan_home }} vs {{ lap.pasukan_away }}</p>
+                    <p class="text-xs text-slate-600">{{ lap.pasukan_home }} vs {{ lap.pasukan_away }}</p>
                   </td>
                   <td class="px-4 py-3 text-xs text-slate-700">{{ lap.nama_penilai }}</td>
                   <td class="px-4 py-3">
@@ -1823,10 +1841,10 @@
                 </tr>
               } @empty {
                 <tr>
-                  <td colspan="6" class="px-4 py-16 text-center">
+                  <td colspan="5" class="px-4 py-16 text-center">
                     <span class="material-symbols-outlined text-4xl text-slate-300">assignment</span>
-                    <p class="text-slate-400 text-sm mt-2">
-                      {{ laporanList.length === 0 ? 'Tiada laporan penilaian lagi.' : 'Tiada laporan sepadan dengan carian atau kejohanan dipilih.' }}
+                    <p class="text-slate-600 text-sm mt-2">
+                      {{ laporanList.length === 0 ? 'Tiada laporan penilaian dihantar untuk kejohanan ini.' : 'Tiada laporan sepadan dengan tapisan.' }}
                     </p>
                   </td>
                 </tr>
