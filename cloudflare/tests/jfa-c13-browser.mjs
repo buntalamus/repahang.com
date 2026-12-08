@@ -10,7 +10,7 @@ const out=new URL('../../output/c13-access/',import.meta.url).pathname;await mkd
 const match='01234567-1234-1234-1234-0123456789ab';let eligible=true,role='Pengadil';
 const now=Math.floor(Date.now()/1000),day=86400;
 const baseMatch={match_id:match,match_number:'03',scheduled_start:1793509200,venue_name:'Padang Ujian',
- tournament_name:'LIGA JFA',home_name:'ALFA',away_name:'BRAVO',finished:1,status:'DITERBITKAN'};
+ tournament_name:'LIGA JFA',home_name:'ALFA',away_name:'BRAVO',finished:1,status:'DITERBITKAN',document_source:'connected'};
 const fixtures=[baseMatch,
  {...baseMatch,match_id:'late',match_number:'04',home_name:'BELUM KEDUA-DUA',scheduled_start:now-6*day,
   c12_ready_at:now-3*day-60,c13_ready_at:now-5*day-60},
@@ -25,6 +25,7 @@ const fixtures=[baseMatch,
 ];
 const currentC13={...baseMatch,id:'record',recorded_at:1793509200,referee_name:'PENGADIL UJIAN'};
 const currentC12={...baseMatch,id:'21234567-1234-1234-1234-0123456789ab',form_type:'MATCH_SUMMARY_C12',recorded_at:1793509201,revision:1,amendment_number:0};
+const requestedTournaments=[];
 const dashboard=()=>({c13:eligible?[{match_id:match,appointment_id:1,label:'03 · ALFA lwn BRAVO',submitted:false,c12:{id:'21234567-1234-1234-1234-0123456789ab',revision:1,amendment_number:0}}]:[],
  view:'pengadil',year:2026,name:'PENGADIL UJIAN',totals:{},monthly:[],upcoming:[],responses:[],recent:[],registrations:[],announcements:[],ranking:[],applications:{},positions:[],minimum_matches:20,can_referee:true,can_ra:false});
 // A real one-page PDF for the embedded preview fixture.
@@ -35,11 +36,25 @@ const xrefOffset=Buffer.byteLength(previewPdf);previewPdf+='xref\n0 5\n000000000
 const server=createServer(async(req,res)=>{try{
  const url=new URL(req.url,'http://localhost');let body,type='application/json';
  if(url.pathname==='/api/session.php')body=JSON.stringify({authenticated:true,user_id:1,user_email:'test@example.invalid',user_role:role,nama_penuh:'PENGADIL UJIAN',can_referee:1,can_ra:0,password_changed:1});
- else if(url.pathname==='/api/jfa-c13.php'&&url.searchParams.has('mode')){type='application/pdf';body=previewPdf;}
- else if(url.pathname==='/api/jfa-c13.php'&&url.searchParams.get('view')==='admin')body=JSON.stringify({data:{
-  matches:fixtures,records:[{...currentC13,id:'record-old',recorded_at:1793509100},currentC13],
-  c12Records:[currentC12,{...currentC12,...fixtures[4],id:'document-07',recorded_at:now-1800}],
+ else if(url.pathname==='/api/kejohanan.php')body=JSON.stringify({data:[
+  {id:26,nama:'LIGA JFA',jumlah_perlawanan:6},{id:27,nama:'MSSM',jumlah_perlawanan:1},
+ ]});
+ else if(url.pathname==='/api/laporan-penilaian.php')body=JSON.stringify({data:{
+  ringkasan:{jumlah_perlawanan:url.searchParams.get('kejohanan_id')==='27'?1:6,dihantar:0,belum_dihantar:0},
+  laporan:[],tertunggak:[],
  }});
+ else if(url.pathname==='/api/jfa-c13.php'&&url.searchParams.has('mode')){type='application/pdf';body=previewPdf;}
+ else if(url.pathname==='/api/jfa-c13.php'&&url.searchParams.get('view')==='admin'){
+  const tournament=url.searchParams.get('kejohanan_id');
+  requestedTournaments.push(tournament);
+  body=JSON.stringify({data:tournament==='27'?{
+   matches:[{...baseMatch,match_id:'refpahang:80',tournament_name:'MSSM',home_name:'PAHANG',away_name:'KEDAH',
+    document_source:'unlinked',finished:undefined}],records:[],c12Records:[],document_source_available:true,
+  }:{
+   matches:fixtures,records:[{...currentC13,id:'record-old',recorded_at:1793509100},currentC13],
+   c12Records:[currentC12,{...currentC12,...fixtures[4],id:'document-07',recorded_at:now-1800}],document_source_available:true,
+  }});
+ }
  else if(url.pathname==='/api/portal-dashboard.php')body=JSON.stringify({error:false,data:dashboard()});
  else if(url.pathname==='/api/tugasan.php')body=JSON.stringify({error:false,data:[
   {id:1,jawatan:'Pengadil',status:'Diterima',no_perlawanan:'03',nama_kejohanan:'JFA',jenis_kejohanan:'Liga',tarikh:'2026-11-01',masa:'17:00',pasukan_home:'ALFA',pasukan_away:'BRAVO',c13_match_id:eligible?match:null,c12_document_id:eligible?'21234567-1234-1234-1234-0123456789ab':null},
@@ -83,6 +98,7 @@ try {
   const tabs=await ev("[...document.querySelectorAll('button')].filter(b=>b.textContent.includes('Laporan Perlawanan')).map(b=>b.textContent)");assert.equal(tabs.length,1);
   await ev("[...document.querySelectorAll('button')].find(b=>b.textContent.includes('Laporan Perlawanan')).click()");
   await wait("!!document.querySelector('app-c13-reports a[href*=record]')");
+  assert.equal(requestedTournaments.at(-1),'26','Direct report entry uses the first tournament with fixtures');
   assert((await ev("document.querySelector('app-c13-reports').textContent")).includes('Rasmi'));
   assert((await ev("document.querySelector('app-c13-reports a[href*=record]').getAttribute('href')")).includes('view=admin&match='+match));
   assert((await ev("document.querySelector('app-c13-reports a[href*=document]').getAttribute('href')")).includes('form=C12&document='));
@@ -127,6 +143,15 @@ try {
   if(process.env.C13_AXE_PATH){const violations=await ev("axe.run(document.querySelector('app-c13-reports'),{runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}}).then(r=>r.violations.map(v=>v.id))");assert.deepEqual(violations,[]);}
   const shot=await send('Page.captureScreenshot',{format:'png'});await writeFile(path.join(out,'admin-reports-'+width+'.png'),Buffer.from(shot.data,'base64'));
   await ev("(()=>{const input=document.querySelector('app-c13-reports input');input.value='C12';input.dispatchEvent(new Event('input',{bubbles:true}));})()");await wait("document.querySelectorAll('app-c13-reports tbody tr').length===1");assert((await ev("document.querySelector('app-c13-reports tbody').textContent")).includes('ALFA lwn BRAVO'));
+  await ev("(()=>{const select=[...document.querySelectorAll('app-lantikan-pengadil select')].find(x=>[...x.options].some(o=>o.text==='MSSM'));select.selectedIndex=2;select.dispatchEvent(new Event('change',{bubbles:true}));})()");
+  await wait("document.querySelector('app-c13-reports tbody')?.textContent.includes('PAHANG lwn KEDAH')");
+  assert.equal(requestedTournaments.at(-1),'27');
+  assert.equal(await ev("document.querySelectorAll('app-c13-reports tbody a').length"),0);
+  assert.match(await ev("document.querySelector('app-c13-reports tbody').textContent"),/Tiada sumber C12\/C13/);
+  assert.doesNotMatch(await ev("document.querySelector('app-c13-reports tbody').textContent"),/Lewat|ALFA/);
+  await ev("[...document.querySelectorAll('app-lantikan-pengadil button')].find(b=>b.textContent.includes('Laporan Penilaian')).click()");
+  await wait("document.querySelector('[aria-label=\"Ringkasan penilaian kejohanan\"]')?.textContent.includes('Jumlah perlawanan')");
+  assert.equal(await ev("[...document.querySelectorAll('app-lantikan-pengadil select')].find(x=>[...x.options].some(o=>o.text==='MSSM')).selectedOptions[0].text"),'MSSM');
  }
  console.log('C12/C13 Angular browser: dashboard and task actions at desktop/phone widths, exact match links, role eligibility, overflow and accessibility passed.');
 } finally {ws?.close();chrome.kill();await new Promise(r=>setTimeout(r,200));await rm(profile,{recursive:true,force:true,maxRetries:5,retryDelay:200});await new Promise(r=>server.close(r));}

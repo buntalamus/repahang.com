@@ -1,15 +1,16 @@
 export interface MatchFixture {
   match_id: string;
   match_number: string;
-  scheduled_start: number;
+  scheduled_start: number | null;
   tournament_name: string;
-  home_name: string;
-  away_name: string;
+  home_name: string | null;
+  away_name: string | null;
   venue_name?: string | null;
   status?: string;
   finished?: 0 | 1;
   c12_ready_at?: number | null;
   c13_ready_at?: number | null;
+  document_source?: 'connected' | 'unlinked' | 'unavailable';
 }
 
 export interface Report extends MatchFixture {
@@ -61,6 +62,8 @@ export function monitorMatchReports(group: MatchReports, now: number) {
   const matchLabel = match.status === 'DIBATALKAN' ? 'Dibatalkan'
     : match.status === 'DITUNDA' ? 'Ditangguhkan'
     : match.status === 'WALKOVER' ? 'Walkover'
+    : match.document_source === 'unlinked' ? 'Tiada sumber C12/C13'
+    : match.document_source === 'unavailable' ? 'Semakan dokumen tergendala'
     : match.finished === 0 ? 'Perlawanan belum tamat' : 'Belum tersedia';
   return {
     ...group, attention: finished && (!c12.length || !c13.length), late: Math.max(c12Late, c13Late),
@@ -94,6 +97,6 @@ export function filterMatchReports(rows: ReturnType<typeof monitorMatchReports>[
       .join(' ').toLocaleLowerCase('ms').includes(search);
   }).sort((a, b) => b.late - a.late
     || Number(b.attention) - Number(a.attention)
-    || b.match.scheduled_start - a.match.scheduled_start
+    || (b.match.scheduled_start ?? 0) - (a.match.scheduled_start ?? 0)
     || a.match.match_number.localeCompare(b.match.match_number, 'ms', { numeric: true }));
 }

@@ -151,7 +151,7 @@ db.exec(`
     (21,'Penilai Pengadil','Diterima',NULL,8),
     (22,'Penilai Pengadil','Diterima',NULL,8),
     (23,'Penilai Pengadil','Diterima',NULL,8),
-    (24,'Pengadil','Diterima',4,NULL);
+    (24,'Pegawai ke4','Diterima',4,NULL);
   INSERT INTO users(id,nama_penuh) VALUES(4,'Abdul'),(5,'Zulkifli');
   INSERT INTO pool_pengadil VALUES(3,7,4,NULL),(4,7,5,NULL);
 `);
@@ -179,9 +179,16 @@ const statisticsResponse=await appointmentStatistics(statisticsRequest,env);
 assert.equal(statisticsResponse.status,200);
 const stats=(await statisticsResponse.json()).data;
 assert.deepEqual(stats.ringkasan,{
-  jumlah:14,diterima:12,belum_jawab:2,perlawanan:11,pegawai_belum_dilantik:1,padanan_berulang:4,
+  jumlah:14,diterima:12,belum_jawab:2,perlawanan:11,jumlah_perlawanan:12,pegawai_belum_dilantik:1,padanan_berulang:4,
+  jawatan:{Pengadil:3,'Penolong Pengadil 1':1,'Penolong Pengadil 2':1,'Pegawai ke4':1,'Penilai Pengadil':9},
 });
 assert.deepEqual(stats.pegawai.map(r=>[r.id,r.jumlah]),[[':8',9],['3:',4],['4:',1],['5:',0]]);
+assert.deepEqual(stats.pegawai.map(r=>r.jawatan),[
+  {'Penilai Pengadil':9},
+  {Pengadil:3,'Penolong Pengadil 1':1,'Penolong Pengadil 2':1},
+  {'Pegawai ke4':1},
+  {},
+], 'Role totals count each position once per fixture and keep distinct positions separate');
 assert.deepEqual(stats.pegawai[0].pasukan_berulang,[
   {pasukan:'Pasukan A',kategori:'B18',jumlah:4},{pasukan:'Pasukan B',kategori:'B18',jumlah:4},
 ]);

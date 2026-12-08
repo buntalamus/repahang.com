@@ -20,7 +20,7 @@
   <div class="bg-white rounded-xl shadow-sm border border-slate-200">
     <div class="flex overflow-x-auto">
       @for (tab of tabs; track tab.id; let i = $index) {
-        <button (click)="activeTab = tab.id; tab.id === 'jadual-lantikan' && loadJadualLantikan(); tab.id === 'penilaian' && openAssessmentReports()"
+        <button (click)="openTab(tab.id)"
           class="flex items-center gap-2 px-5 py-4 text-sm font-medium whitespace-nowrap border-b-2 transition-colors"
           [class]="activeTab === tab.id
             ? 'border-pahang-black text-slate-900'
@@ -35,11 +35,35 @@
     </div>
   </div>
 
-  <!-- ===================== TAB 1: KEJOHANAN ===================== -->
-  @if (activeTab === 'laporan-perlawanan' && !isDistrict) { <app-c13-reports /> }
-  @if (activeTab === 'statistik-lantikan' && !isDistrict) {
-    <app-appointment-statistics [tournaments]="kejohananList" [initialTournamentId]="selectedKejohananId" />
+  <ng-template #reportTournamentSelector>
+    <label class="flex w-full flex-wrap items-center gap-2 text-sm font-semibold text-slate-700 sm:w-auto">
+      Kejohanan
+      <select [ngModel]="selectedKejohananId" (ngModelChange)="onKejohananSelect($event)"
+        class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal sm:w-[320px]">
+        <option [ngValue]="null" disabled>Pilih kejohanan</option>
+        @for (kejohanan of kejohananList; track kejohanan.id) {
+          <option [ngValue]="kejohanan.id">{{ kejohanan.nama }}</option>
+        }
+      </select>
+    </label>
+  </ng-template>
+  @if (activeTab === 'laporan-perlawanan' && !isDistrict) {
+    <div class="flex justify-end">
+      <ng-container [ngTemplateOutlet]="reportTournamentSelector" />
+    </div>
+    @if (selectedKejohananId; as tournamentId) {
+      <app-c13-reports [tournamentId]="tournamentId" />
+    } @else if (loadingKejohanan) {
+      <app-loading message="Memuatkan kejohanan..." />
+    } @else {
+      <p class="text-sm text-slate-600">Tiada kejohanan tersedia.</p>
+    }
   }
+  @if (activeTab === 'statistik-lantikan' && !isDistrict) {
+    <app-appointment-statistics [tournaments]="kejohananList" [tournamentId]="selectedKejohananId"
+      (tournamentChange)="onKejohananSelect($event)" />
+  }
+  <!-- ===================== TAB 1: KEJOHANAN ===================== -->
   @if (activeTab === 'kejohanan') {
     <!-- Search & Filter Bar -->
     <div class="flex flex-col sm:flex-row gap-3 mb-4">
@@ -1656,22 +1680,13 @@
   @if (activeTab === 'penilaian') {
     <div class="flex flex-wrap items-center justify-between gap-3 mb-3">
       <h2 class="text-base font-semibold text-slate-900">Laporan Penilaian</h2>
-      <label class="flex w-full flex-wrap items-center gap-2 text-sm font-semibold text-slate-700 sm:w-auto">
-        Kejohanan
-        <select [ngModel]="laporanKejohananFilter" (ngModelChange)="selectAssessmentTournament($event)"
-          class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal sm:w-[320px]">
-          <option [ngValue]="null" disabled>Pilih kejohanan</option>
-          @for (kejohanan of kejohananList; track kejohanan.id) {
-            <option [ngValue]="kejohanan.id">{{ kejohanan.nama }}</option>
-          }
-        </select>
-      </label>
+      <ng-container [ngTemplateOutlet]="reportTournamentSelector" />
     </div>
 
-    @if (!laporanKejohananFilter) {
-      <p class="text-sm text-slate-600">Pilih kejohanan untuk melihat laporan penilaian.</p>
-    } @else if (loadingLaporan) {
+    @if (loadingKejohanan || loadingLaporan) {
       <app-loading message="Memuatkan laporan..." />
+    } @else if (!selectedKejohananId) {
+      <p class="text-sm text-slate-600">Tiada kejohanan tersedia.</p>
     } @else if (laporanError) {
       <div class="flex flex-wrap items-center gap-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
         <p role="alert">{{ laporanError }}</p>

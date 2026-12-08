@@ -3,6 +3,18 @@ import type {Env} from './types';
 import {c13BrowserAccess,c13BrowserRequest,c13BrowserRedirect,c13LaunchUrl} from './c13-browser';
 
 interface AdminReport {fixture_id?:unknown;tournament_id?:unknown;venue_name?:string|null}
+interface LinkedReport extends AdminReport { match_id: string }
+interface ReportFixture extends LinkedReport {
+  status?: string;
+  finished?: number;
+  c12_ready_at?: number | null;
+  c13_ready_at?: number | null;
+}
+interface AdminReportData {
+  records?: LinkedReport[];
+  c12Records?: LinkedReport[];
+  matches?: ReportFixture[];
+}
 async function adminReportVenues(response:Response,env:Env):Promise<Response>{
   const payload=await response.json() as {data?:{records?:AdminReport[];c12Records?:AdminReport[];matches?:AdminReport[]}};
   const reports=[...(payload.data?.records??[]),...(payload.data?.c12Records??[]),...(payload.data?.matches??[])];
@@ -17,6 +29,50 @@ async function adminReportVenues(response:Response,env:Env):Promise<Response>{
   return new Response(JSON.stringify(payload),{status:response.status,headers});
 }
 
+async function tournamentMatchReports(
+  env: Env, tournamentId: number, headers: Headers,
+): Promise<Response> {
+  const tournament = await env.DB.prepare('SELECT nama FROM kejohanan WHERE id=?')
+    .bind(tournamentId).first<{ nama: string }>();
+  if (!tournament) return json({error:true,message:'Kejohanan tidak dijumpai.'},404);
+  const [fixtures, upstream] = await Promise.all([
+    env.DB.prepare(`
+      SELECT id,no_perlawanan,pasukan_home,pasukan_away,tempat,status,
+        unixepoch(date(tarikh) || ' ' || time(masa),'-8 hours') AS scheduled_start
+      FROM jadual_perlawanan WHERE kejohanan_id=?
+    `).bind(tournamentId).all<{
+      id: number; no_perlawanan: string; pasukan_home: string | null; pasukan_away: string | null;
+      tempat: string | null; status: string; scheduled_start: number | null;
+    }>(),
+    env.JFA_C13_SERVICE?.fetch(new Request('https://jfa-c13.internal/c13/admin',{headers}))
+      .then(async response => response.ok ? (await response.json() as {data?:AdminReportData}).data ?? null : null)
+      .catch(() => null) ?? null,
+  ]);
+  const inTournament = (row: AdminReport) => Number(row.tournament_id) === tournamentId;
+  const linked = new Map((upstream?.matches ?? []).filter(inTournament).map(row => [Number(row.fixture_id),row]));
+  const records = (upstream?.records ?? []).filter(inTournament);
+  const c12Records = (upstream?.c12Records ?? []).filter(inTournament);
+  const reported = new Map([...records,...c12Records].map(row => [Number(row.fixture_id),row.match_id]));
+  const matchIds = new Map<number,string>();
+  const matches = fixtures.results.map(row => {
+    const source = linked.get(row.id);
+    const matchId = source?.match_id ?? reported.get(row.id) ?? `refpahang:${row.id}`;
+    matchIds.set(row.id,matchId);
+    return {
+      ...source, match_id:matchId, fixture_id:row.id, tournament_id:tournamentId,
+      tournament_name:tournament.nama, match_number:row.no_perlawanan,
+      home_name:row.pasukan_home,away_name:row.pasukan_away,venue_name:row.tempat,scheduled_start:row.scheduled_start,
+      status:row.status==='Dibatalkan' ? 'DIBATALKAN' : row.status==='Ditangguhkan' ? 'DITUNDA' : source?.status,
+      document_source:source || reported.has(row.id) ? 'connected' : upstream ? 'unlinked' : 'unavailable',
+    };
+  });
+  const linkedToFixture = (report: LinkedReport) => matchIds.get(Number(report.fixture_id))===report.match_id;
+  return json({error:false,data:{
+    matches,records:records.filter(linkedToFixture),c12Records:c12Records.filter(linkedToFixture),
+    document_source_available:!!upstream,
+  }});
+}
+
 /** Identity is taken from this portal's session, never a browser-supplied id.
  * The private JFA service independently verifies the current R appointment. */
 export async function jfaC13(request:Request,env:Env):Promise<Response>{
@@ -29,6 +85,14 @@ export async function jfaC13(request:Request,env:Env):Promise<Response>{
   if(!user)return json({error:true,message:'Sesi tidak sah. Sila log masuk RefPahang semula.'},401);
   if(view==='admin'&&(user.role!=='Admin'||browser))return json({error:true,message:'Salinan C13 ini hanya untuk Admin RefPahang.'},403);
   if(view==='admin'&&request.method!=='GET')return json({error:true,message:'Salinan C13 Admin ialah bacaan sahaja.'},405);
+  const tournamentParam=incoming.searchParams.get('kejohanan_id');
+  if(view==='admin'&&tournamentParam!==null&&!['match','record','document','form'].some(key=>incoming.searchParams.has(key))){
+    const tournamentId=Number(tournamentParam);
+    if(!/^[1-9]\d*$/.test(tournamentParam)||!Number.isSafeInteger(tournamentId)){
+      return json({error:true,message:'ID kejohanan tidak sah.'},400);
+    }
+    return tournamentMatchReports(env,tournamentId,new Headers({'X-RefPahang-User-Id':String(user.id)}));
+  }
   if(browser&&view!=='open'&&incoming.searchParams.get('match')!==browser.matchId)return json({error:true,message:'Akses ini hanya untuk C13 perlawanan yang dibuka melalui aplikasi.'},403);
   if(!env.JFA_C13_SERVICE)return json({error:true,message:'Sambungan C13 JFA belum tersedia.'},503);
   if(!['GET','POST'].includes(request.method))return json({error:true,message:'Kaedah tidak disokong.'},405);

@@ -13,16 +13,19 @@
     <div class="grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="Ringkasan laporan perlawanan">
       @for (metric of summary(); track metric.id) {
         <button type="button" (click)="filter.set(metric.id)" [attr.aria-pressed]="filter() === metric.id"
+          [disabled]="metric.id !== 'all' && !hasDocumentSource()"
           class="min-w-0 rounded-lg border px-3 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
           [class]="filter() === metric.id ? 'border-slate-900 bg-slate-100' : 'border-slate-200 bg-white hover:bg-slate-50'">
           <span class="block text-xs font-semibold text-slate-700">{{ metric.label }}</span>
-          <span class="mt-1 block text-xl font-bold tabular-nums" [class]="metric.id === 'attention' && metric.count ? 'text-red-800' : 'text-slate-900'">{{ metric.count }}</span>
+          <span class="mt-1 block text-xl font-bold tabular-nums" [class]="metric.id === 'attention' && metric.count ? 'text-red-800' : 'text-slate-900'">{{ metric.id === 'all' || hasDocumentSource() ? metric.count : '—' }}</span>
         </button>
       }
     </div>
-    @if (fixtures() === null) {
-      <p class="text-xs text-slate-600">Status jadual belum tersedia. Ringkasan ini meliputi perlawanan yang mempunyai laporan.</p>
-    } @else {
+    @if (!sourceAvailable()) {
+      <p role="status" class="text-sm text-amber-900">Jadual RefPahang dipaparkan. Semakan C12/C13 tergendala. Tekan Muat semula untuk mencuba lagi.</p>
+    } @else if (rows().length && !hasDocumentSource()) {
+      <p class="text-sm text-slate-700">Dokumen C12/C13 digital tersedia untuk perlawanan yang disambungkan dengan Jerantut FA.</p>
+    } @else if (hasDocumentSource()) {
       <p class="text-xs text-slate-600">Ambang pemantauan {{ monitoringHours }} jam selepas keputusan rasmi diterbitkan untuk C12 dan selepas tamat perlawanan direkodkan untuk C13.</p>
     }
     <div class="flex flex-col gap-3 sm:flex-row">
@@ -30,7 +33,8 @@
         <input class="mt-1 block w-full border border-slate-300 rounded-lg px-3 py-2 font-normal" [value]="query()" (input)="query.set($any($event.target).value)" type="search" />
       </label>
       <label class="block text-sm font-semibold text-slate-700">Status dokumen
-        <select class="mt-1 block w-full border border-slate-300 rounded-lg px-3 py-2 font-normal" [value]="filter()" (change)="filter.set($any($event.target).value)">
+        <select class="mt-1 block w-full border border-slate-300 rounded-lg px-3 py-2 font-normal" [value]="filter()"
+          [disabled]="!hasDocumentSource()" (change)="filter.set($any($event.target).value)">
           @for (option of filterOptions; track option.id) {
             <option [value]="option.id">{{ option.label }}</option>
           }
@@ -56,13 +60,17 @@
             <tr class="align-top hover:bg-slate-50">
               <td class="px-4 py-4 text-slate-600">{{ i + 1 }}</td>
               <th scope="row" class="px-4 py-4 font-normal">
-                <p class="font-semibold text-slate-900">{{ row.match.home_name }} lwn {{ row.match.away_name }}</p>
+                <p class="font-semibold text-slate-900">{{ row.match.home_name || '—' }} lwn {{ row.match.away_name || '—' }}</p>
                 <p class="mt-1 text-xs text-slate-600">{{ row.match.tournament_name }} · No. {{ row.match.match_number }}</p>
               </th>
               <td class="px-4 py-4 text-slate-700">{{ row.match.venue_name || '—' }}</td>
               <td class="px-4 py-4 whitespace-nowrap">
-                <p class="font-semibold text-slate-900">{{ row.match.scheduled_start * 1000 | date:'HH:mm':'+0800' }}</p>
-                <p class="mt-1 text-xs text-slate-600">{{ row.match.scheduled_start * 1000 | date:'d MMM y':'+0800' }}</p>
+                @if (row.match.scheduled_start; as kickoff) {
+                  <p class="font-semibold text-slate-900">{{ kickoff * 1000 | date:'HH:mm':'+0800' }}</p>
+                  <p class="mt-1 text-xs text-slate-600">{{ kickoff * 1000 | date:'d MMM y':'+0800' }}</p>
+                } @else {
+                  <span class="text-slate-600">—</span>
+                }
               </td>
               @for (form of ['C12', 'C13']; track form) {
                 <td class="px-4 py-4">

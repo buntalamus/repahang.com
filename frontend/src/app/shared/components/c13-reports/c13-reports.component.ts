@@ -1,7 +1,8 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, inject, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed,
+  effect, inject, input, linkedSignal, signal, viewChild } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { DomSanitizer, type SafeResourceUrl } from '@angular/platform-browser';
-import { takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
+import { toSignal } from '@angular/core/rxjs-interop';
 import { map, timer } from 'rxjs';
 import { ApiService } from '../../../core/services/api.service';
 import { filterMatchReports, groupMatchReports, monitorMatchReports, REPORT_MONITORING_HOURS,
@@ -17,15 +18,17 @@ export class C13ReportsComponent {
   private readonly api = inject(ApiService);
   private readonly sanitizer = inject(DomSanitizer);
   private readonly injector = inject(Injector);
-  private readonly destroyRef = inject(DestroyRef);
   private readonly previewDialog = viewChild.required<ElementRef<HTMLDialogElement>>('previewDialog');
+  readonly tournamentId = input.required<number>();
+  private readonly refresh = signal(0);
   readonly preview = signal<{ report: Report; title: string; url: SafeResourceUrl } | null>(null);
   readonly loading = signal(true);
   readonly error = signal('');
-  readonly query = signal('');
-  readonly filter = signal<ReportFilter>('all');
+  readonly query = linkedSignal({ source: this.tournamentId, computation: () => '' });
+  readonly filter = linkedSignal<number, ReportFilter>({ source: this.tournamentId, computation: () => 'all' });
   readonly reports = signal<Report[]>([]);
-  readonly fixtures = signal<MatchFixture[] | null>(null);
+  readonly fixtures = signal<MatchFixture[]>([]);
+  readonly sourceAvailable = signal(true);
   readonly monitoringHours = REPORT_MONITORING_HOURS;
   readonly filterOptions: { id: ReportFilter; label: string }[] = [
     { id: 'all', label: 'Semua perlawanan' },
@@ -40,7 +43,9 @@ export class C13ReportsComponent {
   private readonly now = toSignal(timer(0, 60_000).pipe(map(() => Date.now() / 1000)), {
     initialValue: Date.now() / 1000,
   });
-  private readonly groups = computed(() => groupMatchReports(this.reports(), this.fixtures() ?? []));
+  private readonly groups = computed(() => groupMatchReports(this.reports(), this.fixtures()));
+  readonly hasDocumentSource = computed(() => this.rows().some(row => row.match.document_source === 'connected'
+    || row.c12.length || row.c13.length));
   readonly rows = computed(() => {
     const now = this.now();
     return this.groups().map(group => monitorMatchReports(group, now));
@@ -53,7 +58,32 @@ export class C13ReportsComponent {
   ] as const);
   readonly filtered = computed(() => filterMatchReports(this.rows(), this.query(), this.filter()));
 
-  constructor() { this.load(); }
+  constructor() {
+    effect(onCleanup => {
+      const tournamentId = this.tournamentId();
+      this.refresh();
+      this.loading.set(true);
+      this.error.set('');
+      const request = this.api.get<{ data: {
+        records: Report[]; c12Records: Report[]; matches: MatchFixture[]; document_source_available: boolean;
+      } }>('jfa-c13.php', {
+        view: 'admin', kejohanan_id: String(tournamentId),
+      }).subscribe({
+        next: ({ data }) => {
+          this.reports.set([...data.records, ...data.c12Records]);
+          this.fixtures.set(data.matches);
+          this.sourceAvailable.set(data.document_source_available);
+          if (!data.document_source_available) this.filter.set('all');
+          this.loading.set(false);
+        },
+        error: () => {
+          this.error.set('Laporan perlawanan tidak dapat dimuatkan. Tekan Muat semula untuk mencuba lagi.');
+          this.loading.set(false);
+        },
+      });
+      onCleanup(() => request.unsubscribe());
+    });
+  }
 
   openPreview(report: Report): void {
     const form = report.form_type === 'MATCH_SUMMARY_C12' ? 'C12' : 'C13';
@@ -74,21 +104,7 @@ export class C13ReportsComponent {
   }
 
   load(): void {
-    this.loading.set(true);
-    this.error.set('');
-    this.api.get<{ data: { records: Report[]; c12Records?: Report[]; matches?: MatchFixture[] } }>(
-      'jfa-c13.php', { view: 'admin' },
-    ).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: body => {
-        this.reports.set([...body.data.records, ...(body.data.c12Records ?? [])]);
-        this.fixtures.set(body.data.matches ?? null);
-        this.loading.set(false);
-      },
-      error: () => {
-        this.error.set('Laporan perlawanan tidak dapat dimuatkan. Tekan Muat semula untuk mencuba lagi.');
-        this.loading.set(false);
-      },
-    });
+    this.refresh.update(value => value + 1);
   }
 
   pdf(report: Report, mode: 'preview' | 'download'): string {

@@ -3,7 +3,7 @@ import { AuthService } from '../../../core/services/auth.service';
 import { ChangeDetectorRef, Component, OnInit, OnDestroy, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { environment } from '../../../../environments/environment';
-import { DatePipe, SlicePipe } from '@angular/common';
+import { DatePipe, NgTemplateOutlet, SlicePipe } from '@angular/common';
 import { ApiService } from '../../../core/services/api.service';
 import { ToastService } from '../../../core/services/toast.service';
 import { ProfileModalService } from '../../../core/services/profile-modal.service';
@@ -180,7 +180,7 @@ interface PengerusiCandidate {
 
 @Component({
   selector: 'app-lantikan-pengadil',
-  imports: [FormsModule, DatePipe, SlicePipe, LoadingComponent, ConfirmModalComponent, C13ReportsComponent,
+  imports: [FormsModule, DatePipe, NgTemplateOutlet, SlicePipe, LoadingComponent, ConfirmModalComponent, C13ReportsComponent,
     JadualDayFilterComponent, AppointmentStatisticsComponent],
   templateUrl: './lantikan-pengadil.component.html',
   styles: [`
@@ -465,20 +465,19 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
     this.jadualLantikanRequest?.unsubscribe();
     this.jadualRequest?.unsubscribe();
     this.lantikanRequest?.unsubscribe();
+    this.laporanRequest?.unsubscribe();
     this.poolRequest?.unsubscribe();
     this.pengerusiRequest?.unsubscribe();
     this.loadingJadualLantikan = false;
     this.loadingJadual = false;
     this.loadingLantikan = false;
+    this.loadingLaporan = false;
     this.loadingPool = false;
     this.loadingPengerusi = false;
     this.jadualError.set('');
     this.jadualLantikanError.set('');
   }
-  ngOnDestroy(): void {
-    this.cancelTournamentRequests();
-    this.laporanRequest?.unsubscribe();
-  }
+  ngOnDestroy(): void { this.cancelTournamentRequests(); }
   changeAppointmentSource(source:'all' | 'admin' | 'pp'): void {
     if (this.appointmentSource()===source) return;
     this.appointmentSource.set(source);
@@ -700,7 +699,6 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
   laporanRingkasan: TournamentAssessmentOverview['ringkasan'] | null = null;
   laporanList: SubmittedAssessment[] = [];
   laporanSearch = '';
-  laporanKejohananFilter: number | null = null;
   laporanStatusFilter = '';
   laporanView: 'laporan' | 'tertunggak' = 'laporan';
   tertunggakList: PendingAssessment[] = [];
@@ -760,7 +758,12 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
   loadKejohanan(): void {
     this.loadingKejohanan = true;
     this.api.get<any>('kejohanan.php').subscribe({
-      next: (res) => { this.kejohananList = res.data || []; this.loadingKejohanan = false; this.cdr.markForCheck(); },
+      next: (res) => {
+        this.kejohananList = res.data || [];
+        this.loadingKejohanan = false;
+        if (this.isReportingTab()) this.ensureReportingTournament();
+        this.cdr.markForCheck();
+      },
       error: () => { this.loadingKejohanan = false; this.cdr.markForCheck(); },
     });
   }
@@ -817,6 +820,7 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
     if (this.selectedKejohanan?.id === k.id) return;
     this.cancelTournamentRequests();
     this.jadualList = [];
+    this.selectedJadual = null;
     this.poolList = [];
     this.jadualLantikanData = null;
     this.jadualSearch = '';
@@ -826,6 +830,7 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
     if (this.appointmentSource()!=='all' && this.appointmentSource()!==ownerSource) this.appointmentSource.set(ownerSource);
     this.selectedKejohanan = k;
     this.selectedKejohananId = k.id;
+    this.clearLaporanFilters();
     this.jadualLantikanSearch = '';
     this.closeTelegramOnboardingModal();
     this.loadJadual(k.id);
@@ -833,6 +838,9 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
     this.loadPengerusi(k.id);
     if (this.activeTab === 'jadual-lantikan') {
       this.loadJadualLantikan();
+    }
+    if (this.activeTab === 'penilaian') {
+      this.loadLaporan();
     }
   }
 
@@ -1621,11 +1629,10 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
   // ===================== LANTIKAN =====================
 
   openLantikan(j: any): void {
-    this.selectedJadual = j;
-    if (!this.selectedKejohanan) {
-      const k = this.kejohananList.find(x => x.id === j.kejohanan_id);
-      this.selectedKejohanan = k;
+    if (j.kejohanan_id && Number(j.kejohanan_id) !== Number(this.selectedKejohananId)) {
+      this.onKejohananSelect(Number(j.kejohanan_id));
     }
+    this.selectedJadual = j;
     this.activeTab = 'lantikan';
     this.loadLantikan(j.id);
   }
@@ -2131,15 +2138,25 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
 
   // ===================== LAPORAN =====================
 
-  openAssessmentReports(): void {
-    this.laporanKejohananFilter ??= this.selectedKejohananId;
-    this.loadLaporan();
+  openTab(id: string): void {
+    this.activeTab = id;
+    if (id === 'jadual-lantikan') this.loadJadualLantikan();
+    if (!this.isReportingTab()) return;
+    if (this.selectedKejohananId) {
+      if (id === 'penilaian') this.loadLaporan();
+    } else {
+      this.ensureReportingTournament();
+    }
   }
 
-  selectAssessmentTournament(id: number): void {
-    this.laporanKejohananFilter = id;
-    this.clearLaporanFilters();
-    this.loadLaporan();
+  private isReportingTab(): boolean {
+    return ['penilaian','laporan-perlawanan','statistik-lantikan'].includes(this.activeTab);
+  }
+
+  private ensureReportingTournament(): void {
+    if (this.selectedKejohananId) return;
+    const tournament = this.kejohananList.find(item => Number(item.jumlah_perlawanan) > 0) ?? this.kejohananList[0];
+    if (tournament) this.selectKejohanan(tournament);
   }
 
   setAssessmentView(view: 'laporan' | 'tertunggak'): void {
@@ -2196,7 +2213,7 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
   }
 
   loadLaporan(): void {
-    if (this.isDistrict || !this.laporanKejohananFilter) return;
+    if (this.isDistrict || !this.selectedKejohananId) return;
     this.laporanRequest?.unsubscribe();
     this.laporanRingkasan = null;
     this.laporanList = [];
@@ -2204,7 +2221,7 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
     this.laporanError = '';
     this.loadingLaporan = true;
     this.laporanRequest = this.api.get<{ data: TournamentAssessmentOverview }>('laporan-penilaian.php', {
-      kejohanan_id: String(this.laporanKejohananFilter),
+      kejohanan_id: String(this.selectedKejohananId),
     }).subscribe({
       next: ({data}) => {
         this.laporanRingkasan = data.ringkasan;

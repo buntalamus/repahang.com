@@ -36,6 +36,38 @@ assert.equal(listing.data.records[0].venue_name,'Padang Ujian');
 assert.equal(listing.data.c12Records[0].venue_name,'Padang Ujian');
 assert.equal(listing.data.records[1].venue_name,null,'Venue must match both fixture and tournament');
 assert.deepEqual(listing.data.matches,[{fixture_id:41,tournament_id:26,finished:1,c13_ready_at:1793509200,venue_name:'Padang Kedua'}]);
+const scopedEnv={...env,DB:{prepare(sql){return {bind(id){return {
+  first:async()=>id===26||id===27?{nama:id===26?'Liga JFA':'MSSM'}:null,
+  all:async()=>{
+    assert.match(sql,/FROM jadual_perlawanan WHERE kejohanan_id=\?/);
+    return {results:[{id:40,no_perlawanan:'04',pasukan_home:'A',pasukan_away:'B',tempat:'Padang RefPahang',
+      scheduled_start:1793509200,status:id===26?'Ditangguhkan':'Selesai'}]};
+  },
+};}};}},JFA_C13_SERVICE:{async fetch(request){
+  assert.equal(new URL(request.url).pathname,'/c13/admin');
+  return Response.json({data:{
+    matches:[{fixture_id:40,tournament_id:26,match_id:'jfa-match',finished:1,c13_ready_at:1793509200}],
+    records:[{fixture_id:40,tournament_id:26,match_id:'jfa-match',id:'record'},
+      {fixture_id:41,tournament_id:26,match_id:'jfa-match',id:'wrong-fixture'}],
+    c12Records:[],
+  }});
+}}};
+assert.equal((await jfaC13(get('?view=admin&kejohanan_id=abc'),scopedEnv)).status,400);
+assert.equal((await jfaC13(get('?view=admin&kejohanan_id=88'),scopedEnv)).status,404);
+const scoped=async(id,scopeEnv=scopedEnv)=>(await (await jfaC13(get(`?view=admin&kejohanan_id=${id}`),scopeEnv)).json()).data;
+const connected=await scoped(26);
+assert.deepEqual(connected.records.map(row=>row.id),['record']);
+assert.equal(connected.matches[0].document_source,'connected');
+assert.equal(connected.matches[0].status,'DITUNDA','The RefPahang postponement supersedes stale source data');
+assert.equal(connected.matches[0].venue_name,'Padang RefPahang');
+const mssm=await scoped(27);
+assert.deepEqual(mssm.records,[]);
+assert.equal(mssm.matches[0].tournament_name,'MSSM');
+assert.equal(mssm.matches[0].match_id,'refpahang:40');
+assert.equal(mssm.matches[0].document_source,'unlinked');
+const unavailable=await scoped(27,{...scopedEnv,JFA_C13_SERVICE:{async fetch(){throw Error('Offline');}}});
+assert.equal(unavailable.document_source_available,false);
+assert.equal(unavailable.matches[0].document_source,'unavailable');
 for(const form of ['C12','C13'])for(const mode of ['preview','download']){
  const bytes=new TextEncoder().encode('%PDF-original-'+form);
  const pdfEnv={...env,JFA_C13_SERVICE:{async fetch(){return new Response(bytes,{headers:{'Content-Type':'application/pdf','Content-Disposition':`${form==='C12'?'attachment':'inline'}; filename="${form}-original.pdf"`,'Cache-Control':'private, no-store'}});}}};

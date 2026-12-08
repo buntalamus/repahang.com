@@ -10,6 +10,7 @@ type Official = OfficialIds & { nama_penuh: string | null; daerah: string | null
 type Assignment = Official & {
   jadual_id: number;
   diterima: number;
+  jawatan_json: string;
   kategori: string | null;
   pasukan_home: string | null;
   pasukan_away: string | null;
@@ -27,7 +28,11 @@ export async function appointmentStatistics(request: Request, env: Env): Promise
   if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(tournamentId)) {
     return json({ error: true, message: 'Kejohanan diperlukan.' }, 400);
   }
-  const tournament = await env.DB.prepare('SELECT id FROM kejohanan WHERE id=?').bind(tournamentId).first();
+  const tournament = await env.DB.prepare(`
+    SELECT k.id, (SELECT COUNT(*) FROM jadual_perlawanan jp
+      WHERE jp.kejohanan_id=k.id AND COALESCE(jp.status,'') NOT IN ('Dibatalkan','Ditangguhkan')) AS jumlah_perlawanan
+    FROM kejohanan k WHERE k.id=?
+  `).bind(tournamentId).first<{ id: number; jumlah_perlawanan: number }>();
   if (!tournament) return json({ error: true, message: 'Kejohanan tidak dijumpai.' }, 404);
 
   const [pool, assignments] = await Promise.all([
@@ -42,7 +47,8 @@ export async function appointmentStatistics(request: Request, env: Env): Promise
     env.DB.prepare(`
       SELECT lp.pengadil_id,lp.pengadil_luar_id,COALESCE(u.nama_penuh,pl.nama) AS nama_penuh,
         COALESCE(u.daerah,pl.daerah) AS daerah,jp.id AS jadual_id,
-        jp.kategori,jp.pasukan_home,jp.pasukan_away,MAX(lp.status='Diterima') AS diterima
+        jp.kategori,jp.pasukan_home,jp.pasukan_away,MAX(lp.status='Diterima') AS diterima,
+        json_group_array(DISTINCT lp.jawatan) AS jawatan_json
       FROM jadual_perlawanan jp JOIN lantikan_pengadil lp ON lp.jadual_id=jp.id
       LEFT JOIN users u ON u.id=lp.pengadil_id
       LEFT JOIN pengadil_luar pl ON pl.id=lp.pengadil_luar_id
@@ -54,7 +60,7 @@ export async function appointmentStatistics(request: Request, env: Env): Promise
 
   const officials = new Map<string, {
     id: string; nama_penuh: string; daerah: string | null;
-    diterima: number; belum_jawab: number; pasukan: Map<string, TeamCount>;
+    diterima: number; belum_jawab: number; pasukan: Map<string, TeamCount>; jawatan: Map<string, number>;
   }>();
   function officialStats(official: Official) {
     const id = officialKey(official);
@@ -62,7 +68,8 @@ export async function appointmentStatistics(request: Request, env: Env): Promise
     if (existing) return existing;
     const row = {
       id, nama_penuh: official.nama_penuh || `Pegawai #${official.pengadil_id ?? official.pengadil_luar_id}`,
-      daerah: official.daerah, diterima: 0, belum_jawab: 0, pasukan: new Map<string, TeamCount>(),
+      daerah: official.daerah, diterima: 0, belum_jawab: 0,
+      pasukan: new Map<string, TeamCount>(), jawatan: new Map<string, number>(),
     };
     officials.set(id, row);
     return row;
@@ -70,10 +77,17 @@ export async function appointmentStatistics(request: Request, env: Env): Promise
 
   for (const official of pool.results) officialStats(official);
   const coveredMatches = new Set<number>();
+  const roleTotals = new Map<string, number>();
   let accepted = 0;
   for (const assignment of assignments.results) {
     coveredMatches.add(assignment.jadual_id);
     const official = officialStats(assignment);
+    const positions = JSON.parse(assignment.jawatan_json) as (string | null)[];
+    for (const position of positions) {
+      if (!position) continue;
+      official.jawatan.set(position, (official.jawatan.get(position) ?? 0) + 1);
+      roleTotals.set(position, (roleTotals.get(position) ?? 0) + 1);
+    }
     if (!assignment.diterima) {
       official.belum_jawab++;
       continue;
@@ -96,9 +110,10 @@ export async function appointmentStatistics(request: Request, env: Env): Promise
     }
   }
 
-  const pegawai = Array.from(officials.values(), ({ pasukan, ...official }) => ({
+  const pegawai = Array.from(officials.values(), ({ pasukan, jawatan, ...official }) => ({
     ...official,
     jumlah: official.diterima + official.belum_jawab,
+    jawatan: Object.fromEntries(jawatan),
     pasukan_berulang: Array.from(pasukan.values()).filter(team => team.jumlah > 1)
       .sort((a, b) => b.jumlah - a.jumlah || a.pasukan.localeCompare(b.pasukan, 'ms')),
   })).sort((a, b) => b.jumlah - a.jumlah || a.nama_penuh.localeCompare(b.nama_penuh, 'ms'));
@@ -109,8 +124,10 @@ export async function appointmentStatistics(request: Request, env: Env): Promise
       diterima: accepted,
       belum_jawab: assignments.results.length - accepted,
       perlawanan: coveredMatches.size,
+      jumlah_perlawanan: tournament.jumlah_perlawanan,
       pegawai_belum_dilantik: pegawai.filter(official => !official.jumlah).length,
       padanan_berulang: pegawai.reduce((total, official) => total + official.pasukan_berulang.length, 0),
+      jawatan: Object.fromEntries(roleTotals),
     },
     pegawai,
   } });

@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { catchError, map, of, startWith, switchMap } from 'rxjs';
@@ -12,6 +12,7 @@ interface OfficialStatistics {
   jumlah: number;
   diterima: number;
   belum_jawab: number;
+  jawatan: Partial<Record<string, number>>;
   pasukan_berulang: { pasukan: string; kategori: string; jumlah: number }[];
 }
 
@@ -21,8 +22,9 @@ interface AppointmentStatistics {
     diterima: number;
     belum_jawab: number;
     perlawanan: number;
+    jumlah_perlawanan: number;
     pegawai_belum_dilantik: number;
-    padanan_berulang: number;
+    jawatan: Partial<Record<string, number>>;
   };
   pegawai: OfficialStatistics[];
 }
@@ -41,11 +43,19 @@ type StatisticsState =
 export class AppointmentStatisticsComponent {
   private readonly api = inject(ApiService);
   readonly tournaments = input.required<{ id: number; nama: string }[]>();
-  readonly initialTournamentId = input<number | null>(null);
-  readonly selectedId = signal<number | null>(null);
-  readonly tournamentId = computed(() => this.selectedId() ?? this.initialTournamentId());
+  readonly tournamentId = input.required<number | null>();
+  readonly tournamentChange = output<number>();
   readonly search = signal('');
   readonly filter = signal<'all' | 'repeated' | 'unassigned'>('all');
+  readonly position = signal('');
+  readonly expandedOfficial = signal<string | null>(null);
+  readonly positions = [
+    { key: 'Pengadil', short: 'R', label: 'Pengadil', tone: 'bg-yellow-100 text-yellow-950' },
+    { key: 'Penolong Pengadil 1', short: 'AR1', label: 'Penolong Pengadil 1', tone: 'bg-blue-50 text-blue-800' },
+    { key: 'Penolong Pengadil 2', short: 'AR2', label: 'Penolong Pengadil 2', tone: 'bg-cyan-50 text-cyan-800' },
+    { key: 'Pegawai ke4', short: 'P4', label: 'Pegawai Ke-4', tone: 'bg-orange-50 text-orange-800' },
+    { key: 'Penilai Pengadil', short: 'RA', label: 'Penilai Pengadil', tone: 'bg-violet-50 text-violet-800' },
+  ];
 
   readonly state = toSignal(toObservable(this.tournamentId).pipe(
     switchMap(id => id === null ? of<StatisticsState>({ status: 'idle' }) :
@@ -66,11 +76,32 @@ export class AppointmentStatisticsComponent {
     if (state.status !== 'ready') return [];
     const query = this.search().trim().toLowerCase();
     const filter = this.filter();
-    return state.data.pegawai.filter(official => {
+    const position = this.position();
+    const officials = state.data.pegawai.filter(official => {
       if (filter === 'repeated' && !official.pasukan_berulang.length) return false;
       if (filter === 'unassigned' && official.jumlah) return false;
+      if (position && !official.jawatan[position]) return false;
       return [official.nama_penuh, official.daerah, ...official.pasukan_berulang.map(team => team.pasukan)]
         .some(value => value?.toLowerCase().includes(query));
     });
+    return position ? officials.sort((a, b) => (b.jawatan[position] ?? 0) - (a.jawatan[position] ?? 0)) : officials;
   });
+
+  selectTournament(id: number): void {
+    this.tournamentChange.emit(id);
+    this.search.set('');
+    this.filter.set('all');
+    this.position.set('');
+    this.expandedOfficial.set(null);
+  }
+
+  selectStatus(status: 'all' | 'repeated' | 'unassigned'): void {
+    this.filter.set(status);
+    if (status === 'unassigned') this.position.set('');
+  }
+
+  selectPosition(position: string): void {
+    this.position.set(position);
+    if (position && this.filter() === 'unassigned') this.filter.set('all');
+  }
 }
