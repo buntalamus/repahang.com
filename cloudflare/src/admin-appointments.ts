@@ -70,6 +70,12 @@ export async function adminAppointments(request:Request,env:Env):Promise<Respons
         FROM jadual_perlawanan jp JOIN lantikan_pengadil lp ON lp.jadual_id=jp.id
         WHERE jp.kejohanan_id=? AND ${ACTIVE_TOURNAMENT_APPOINTMENT_SQL}
         GROUP BY lp.pengadil_id,lp.pengadil_luar_id
+      ), booked AS (
+        SELECT DISTINCT lp.pengadil_id,lp.pengadil_luar_id,1 AS bertindih
+        FROM jadual_perlawanan target
+        JOIN jadual_perlawanan other ON other.tarikh=target.tarikh AND other.masa IS target.masa AND other.id<>target.id
+        JOIN lantikan_pengadil lp ON lp.jadual_id=other.id
+        WHERE target.id=? AND lp.status IN ('Belum Jawab','Diterima')
       )
       SELECT pp.id AS pool_id,pp.pengadil_id,pp.pengadil_luar_id,
         CASE WHEN pp.pengadil_id IS NOT NULL THEN u.nama_penuh ELSE pl.nama END AS nama_penuh,
@@ -86,14 +92,16 @@ export async function adminAppointments(request:Request,env:Env):Promise<Respons
         CASE WHEN pp.pengadil_id IS NOT NULL THEN 'Berdaftar' ELSE 'Luar' END AS jenis_sumber,
         CASE WHEN pp.pengadil_id IS NOT NULL THEN u.daerah ELSE pl.daerah END AS daerah,
         CASE WHEN pp.pengadil_id IS NOT NULL THEN u.negeri ELSE pl.negeri END AS negeri,
+        COALESCE(booked.bertindih,0) AS jadual_bertindih,
         COALESCE(workload.jumlah,0) AS jumlah_lantikan_kejohanan
       FROM pool_pengadil pp
       JOIN jadual_perlawanan jp ON jp.kejohanan_id=pp.kejohanan_id AND jp.id=?
       LEFT JOIN users u ON u.id=pp.pengadil_id
       LEFT JOIN pengadil_luar pl ON pl.id=pp.pengadil_luar_id
       LEFT JOIN workload ON workload.pengadil_id IS pp.pengadil_id AND workload.pengadil_luar_id IS pp.pengadil_luar_id
+      LEFT JOIN booked ON booked.pengadil_id IS pp.pengadil_id AND booked.pengadil_luar_id IS pp.pengadil_luar_id
       WHERE pp.kejohanan_id=? ${user.role==='PP Daerah' ? `AND pp.pengadil_luar_id IS NULL AND ${localOfficialSql('u')}` : ''}
-    `).bind(tournament.kejohanan_id,jadualId,tournament.kejohanan_id,...(user.role==='PP Daerah' ? [districtOf(user)] : [])).all<PoolOfficial>(),
+    `).bind(tournament.kejohanan_id,jadualId,jadualId,tournament.kejohanan_id,...(user.role==='PP Daerah' ? [districtOf(user)] : [])).all<PoolOfficial>(),
     env.DB.prepare(`
       WITH target AS (
         SELECT kejohanan_id,tarikh,time(masa) AS masa,kategori,pasukan_home,pasukan_away

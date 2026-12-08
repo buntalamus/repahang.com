@@ -99,6 +99,7 @@ assert.equal(payload.data[1].daerah,'Kuantan');
 assert.equal(payload.data[1].negeri,'Pahang');
 assert.equal(payload.referees.length,2);
 assert.ok(payload.referees.every((item)=>item.sejarah_lantikan_pasukan.length===0));
+assert.ok(payload.referees.every((item)=>item.jadual_bertindih===0), 'Current fixture and declined appointments do not cause a clash');
 assert.equal(payload.referees.find((item)=>item.pengadil_id===3).jumlah_lantikan_kejohanan,1);
 assert.equal(payload.referees.find((item)=>item.pengadil_luar_id===8).wilayah,'Kuantan');
 assert.equal(payload.referees.find((item)=>item.pengadil_id===3).contact_channel_required,1);
@@ -195,6 +196,44 @@ assert.deepEqual(stats.pegawai[0].pasukan_berulang,[
 assert.deepEqual(stats.pegawai[1].pasukan_berulang.map(r=>[r.pasukan.toLowerCase(),r.kategori,r.jumlah]),[
   ['pasukan a','B18',3],['pasukan b','B18',2],
 ]);
+assert.equal((await appointmentStatistics(new Request(statisticsUrl+'&kumpulan=other'),env)).status,400);
+db.exec(`
+  INSERT INTO users(id,nama_penuh,jenis_pengadil) VALUES(8,'RA Simpanan','Penilai Pengadil');
+  INSERT INTO pool_pengadil VALUES(5,7,8,NULL);
+  INSERT INTO lantikan_pengadil(jadual_id,jawatan,status,pengadil_id) VALUES
+    (13,'Penilai Pengadil','Belum Jawab',3),
+    (14,'Penilai Pengadil','Diterima',3);
+`);
+const scopedStats=async group=>(await (await appointmentStatistics(
+  new Request(statisticsUrl+'&kumpulan='+group),env)).json()).data;
+const kup=await scopedStats('kup');
+assert.deepEqual(kup.pegawai.map(r=>[r.id,r.jumlah,r.diterima,r.belum_jawab]),[
+  ['3:',4,4,0],['4:',1,1,0],['5:',0,0,0],
+]);
+assert.equal(kup.ringkasan.jumlah,5);
+assert.equal(kup.ringkasan.perlawanan,5);
+assert.equal(kup.ringkasan.pegawai_belum_dilantik,1);
+assert.equal(kup.ringkasan.jawatan['Penilai Pengadil'],undefined);
+const ra=await scopedStats('ra');
+assert.deepEqual(ra.pegawai.map(r=>[r.id,r.jumlah,r.diterima,r.belum_jawab]),[
+  [':8',9,7,2],['3:',2,1,1],['8:',0,0,0],
+]);
+assert.equal(ra.ringkasan.jumlah,11);
+assert.equal(ra.ringkasan.perlawanan,9);
+assert.equal(ra.ringkasan.pegawai_belum_dilantik,1);
+assert.deepEqual(ra.ringkasan.jawatan,{'Penilai Pengadil':11});
+assert.deepEqual(ra.pegawai[1].pasukan_berulang,[],'An RA task does not count KUP appearances for the same team');
+db.exec(`
+  INSERT INTO jadual_perlawanan(id,kejohanan_id,tarikh,masa) VALUES(26,8,'2099-01-20','16:00:00');
+  INSERT INTO lantikan_pengadil(jadual_id,jawatan,status,pengadil_id,pengadil_luar_id) VALUES
+    (26,'Pengadil','Diterima',4,NULL),
+    (26,'Penilai Pengadil','Belum Jawab',NULL,8);
+`);
+refreshed=await (await adminAppointments(new Request(url),env)).json();
+assert.deepEqual(Object.fromEntries(refreshed.referees.map(r=>[
+  `${r.pengadil_id ?? ''}:${r.pengadil_luar_id ?? ''}`,r.jadual_bertindih,
+])), {'3:':0,'4:':1,'5:':0,'8:':0,':8':1},
+  'Clashes include accepted and pending appointments in another tournament and distinguish registered and external officials');
 db.close();
 const snapshotPath=new URL('../../output/cloudflare/refpahang_2026-10-13_hanafi51_v2.sqlite',import.meta.url);
 if (existsSync(snapshotPath)) {

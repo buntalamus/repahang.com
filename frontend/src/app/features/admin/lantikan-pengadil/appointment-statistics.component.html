@@ -13,8 +13,18 @@
     </label>
   </div>
 
+  <div role="group" aria-label="Kumpulan lantikan" class="flex w-fit flex-wrap gap-1 rounded-lg border border-slate-200 bg-white p-1 shadow-sm">
+    @for (tab of groups; track tab.id) {
+      <button type="button" (click)="selectGroup(tab.id)" [attr.aria-pressed]="group() === tab.id"
+        class="rounded-md px-4 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+        [class]="group() === tab.id ? 'bg-pahang-black text-pahang-yellow' : 'text-slate-700 hover:bg-slate-100'">
+        {{ tab.label }}
+      </button>
+    }
+  </div>
+
   @let current = state();
-  @if (current.status === 'loading') {
+  @if (current.status === 'loading' || (current.status === 'ready' && (current.id !== tournamentId() || current.group !== group()))) {
     <app-loading message="Memuatkan statistik lantikan..." />
   } @else if (current.status === 'error') {
     <p role="alert" class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{{ current.message }}</p>
@@ -22,6 +32,8 @@
     <p class="text-sm text-slate-600">Pilih kejohanan untuk melihat statistik lantikan.</p>
   } @else if (current.status === 'ready') {
     @let summary = current.data.ringkasan;
+    @let isRA = group() === 'ra';
+    @let columns = 6 + visiblePositions().length;
     <dl class="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
       @for (metric of [
         { label: 'Jumlah tugasan', value: summary.jumlah, tone: 'border-yellow-200 bg-yellow-50 text-yellow-950' },
@@ -40,18 +52,22 @@
 
     <div class="rounded-xl border border-slate-200 bg-white shadow-sm">
       <div class="space-y-3 border-b border-slate-200 p-4">
-        <h3 class="text-sm font-bold text-slate-900">Jumlah mengikut jawatan</h3>
-        <div class="grid grid-cols-2 gap-2 sm:grid-cols-5" role="group" aria-label="Tapis mengikut jawatan">
-          @for (role of positions; track role.key) {
-            <button type="button" (click)="selectPosition(position() === role.key ? '' : role.key)"
-              [attr.aria-pressed]="position() === role.key"
-              class="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-lg border px-3 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
-              [class]="role.tone + (position() === role.key ? ' border-current ring-1 ring-current' : ' border-transparent')">
-              <span class="text-xs font-semibold">{{ role.label }}</span>
-              <span class="text-base font-bold tabular-nums">{{ summary.jawatan[role.key] ?? 0 }}</span>
-            </button>
-          }
-        </div>
+        @if (isRA) {
+          <h3 class="text-sm font-bold text-slate-900">Senarai Penilai Pengadil</h3>
+        } @else {
+          <h3 class="text-sm font-bold text-slate-900">Jumlah mengikut jawatan KUP</h3>
+          <div class="grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="Tapis mengikut jawatan">
+            @for (role of visiblePositions(); track role.key) {
+              <button type="button" (click)="selectPosition(position() === role.key ? '' : role.key)"
+                [attr.aria-pressed]="position() === role.key"
+                class="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-lg border px-3 py-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+                [class]="role.tone + (position() === role.key ? ' border-current ring-1 ring-current' : ' border-transparent')">
+                <span class="text-xs font-semibold">{{ role.label }}</span>
+                <span class="text-base font-bold tabular-nums">{{ summary.jawatan[role.key] ?? 0 }}</span>
+              </button>
+            }
+          </div>
+        }
         <div class="flex flex-wrap gap-2">
           <input type="search" aria-label="Cari pegawai, daerah atau pasukan"
             placeholder="Cari pegawai, daerah atau pasukan"
@@ -67,13 +83,13 @@
         <p role="status" class="text-xs text-slate-600">{{ visibleOfficials().length }} daripada {{ current.data.pegawai.length }} pegawai</p>
       </div>
       <div role="region" aria-label="Statistik setiap pegawai" tabindex="0" class="overflow-x-auto">
-        <table class="w-full min-w-[51rem] text-left text-sm">
+        <table class="w-full text-left text-sm" [class]="isRA ? 'min-w-[39rem]' : 'min-w-[49rem]'">
           <thead class="border-b border-slate-200 bg-slate-50 text-xs text-slate-700">
             <tr>
               <th scope="col" class="w-12 px-4 py-3 text-right">Bil.</th>
               <th scope="col" class="min-w-52 px-3 py-3">Pegawai</th>
-              <th scope="col" class="px-3 py-3 text-center">Jumlah</th>
-              @for (role of positions; track role.key) {
+              <th scope="col" class="px-3 py-3 text-center">{{ isRA ? 'Tugasan RA' : 'Jumlah' }}</th>
+              @for (role of visiblePositions(); track role.key) {
                 <th scope="col" class="px-2 py-3 text-center" [class.bg-yellow-100]="position() === role.key">
                   <abbr class="no-underline" [attr.title]="role.label" [attr.aria-label]="role.label">{{ role.short }}</abbr>
                 </th>
@@ -94,7 +110,7 @@
                   @if (official.daerah) { <span class="block text-xs font-normal text-slate-600">{{ official.daerah }}</span> }
                 </th>
                 <td class="px-3 py-2.5 text-center font-bold tabular-nums text-slate-900">{{ official.jumlah }}</td>
-                @for (role of positions; track role.key) {
+                @for (role of visiblePositions(); track role.key) {
                   @let count = official.jawatan[role.key] ?? 0;
                   <td class="px-2 py-2.5 text-center tabular-nums" [class.bg-yellow-50]="position() === role.key">
                     <span class="inline-block min-w-7 rounded px-1.5 py-0.5 text-xs font-semibold"
@@ -119,7 +135,7 @@
               </tr>
               @if (expanded) {
                 <tr [id]="panelId">
-                  <td colspan="11" class="bg-amber-50 px-4 py-3">
+                  <td [attr.colspan]="columns" class="bg-amber-50 px-4 py-3">
                     <p class="mb-2 text-xs font-semibold text-amber-950">Pasukan berulang · {{ official.nama_penuh }}</p>
                     <ul class="flex flex-wrap gap-1.5">
                       @for (team of official.pasukan_berulang; track team) {
@@ -132,7 +148,7 @@
                 </tr>
               }
             } @empty {
-              <tr><td colspan="11" class="p-5 text-center text-slate-600">Tiada pegawai sepadan.</td></tr>
+              <tr><td [attr.colspan]="columns" class="p-5 text-center text-slate-600">Tiada pegawai sepadan.</td></tr>
             }
           </tbody>
         </table>

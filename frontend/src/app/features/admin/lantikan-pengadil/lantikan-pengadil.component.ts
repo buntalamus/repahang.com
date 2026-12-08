@@ -1,6 +1,6 @@
 import { Subscription } from 'rxjs';
 import { AuthService } from '../../../core/services/auth.service';
-import { ChangeDetectorRef, Component, OnInit, OnDestroy, inject, signal } from '@angular/core';
+import { ChangeDetectorRef, Component, ElementRef, OnInit, OnDestroy, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { environment } from '../../../../environments/environment';
 import { DatePipe, NgTemplateOutlet, SlicePipe } from '@angular/common';
@@ -24,6 +24,7 @@ const NOTIFY_TIMEOUT_MS = 90_000;
 
 type DirectLinkType = 'accept_url' | 'reject_url' | 'ra_form_url' | 'telegram_link_url';
 type ManualDeliveryType = 'appointment' | 'ra_form' | 'telegram_link';
+type RefereeFrequency = 'all' | 'unassigned' | 'low' | 'frequent' | 'recommended';
 
 interface AppointmentPoolOfficial extends RefereeOrigin {
   pool_id: number;
@@ -37,6 +38,7 @@ interface AppointmentPoolOfficial extends RefereeOrigin {
   contact_channel_required: number;
   app_linked: number;
   jumlah_lantikan_kejohanan: number;
+  jadual_bertindih?: number;
   sejarah_lantikan_pasukan?: { pasukan: string; jumlah: number }[];
 }
 
@@ -331,14 +333,23 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
   activeJawatan: string | null = null;
   refereeSearch = '';
   refereeJenisFilter = '';
+  readonly refereeFrequency = signal<RefereeFrequency>('all');
+  readonly frequencyOptions: { id: RefereeFrequency; label: string }[] = [
+    { id: 'all', label: 'Semua' },
+    { id: 'unassigned', label: 'Belum dilantik (0)' },
+    { id: 'low', label: 'Kurang dilantik (1–2)' },
+    { id: 'frequent', label: 'Kerap dilantik (3+)' },
+  ];
+  private readonly refereePoolScroller = viewChild<ElementRef<HTMLElement>>('refereePoolScroller');
   expandedAuditId: number | null = null;
   auditLoadingIds = new Set<number>();
   auditData = new Map<number, LantikanAuditData>();
 
   get filteredReferees(): AppointmentPoolOfficial[] {
-    let list = this.refereeList;
-    if (this.refereeSearch) {
-      const s = this.refereeSearch.toLowerCase();
+    const frequency = this.refereeFrequency();
+    let list = frequency === 'recommended' ? this.recommendedReferees : this.refereeList;
+    const s = this.refereeSearch.trim().toLowerCase();
+    if (s) {
       list = list.filter(r =>
         (r.nama_penuh || '').toLowerCase().includes(s) ||
         (r.daerah || '').toLowerCase().includes(s) ||
@@ -349,7 +360,32 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
     if (this.refereeJenisFilter) {
       list = list.filter(r => r.jenis_pengadil === this.refereeJenisFilter);
     }
+    if (frequency === 'unassigned') return list.filter(r => r.jumlah_lantikan_kejohanan === 0);
+    if (frequency === 'low') return list.filter(r => r.jumlah_lantikan_kejohanan >= 1 && r.jumlah_lantikan_kejohanan <= 2);
+    if (frequency === 'frequent') {
+      return list.filter(r => r.jumlah_lantikan_kejohanan >= 3)
+        .sort((a, b) => b.jumlah_lantikan_kejohanan - a.jumlah_lantikan_kejohanan);
+    }
     return list;
+  }
+
+  get recommendedReferees(): AppointmentPoolOfficial[] {
+    const position = this.activeJawatan;
+    if (!position || ['Dibatalkan', 'Ditangguhkan'].includes(this.selectedJadual?.status)) return [];
+    const assessorSlot = position === 'Penilai Pengadil';
+    return this.refereeList.filter(official =>
+      (official.jenis_pengadil?.trim() === 'Penilai Pengadil') === assessorSlot
+      && !official.inactive_official
+      && !official.contact_channel_required
+      && !official.jadual_bertindih
+      && !official.sejarah_lantikan_pasukan?.length
+      && !this.isAssignedToCurrentMatch(official))
+      .sort((a, b) => a.jumlah_lantikan_kejohanan - b.jumlah_lantikan_kejohanan);
+  }
+
+  selectRefereeFrequency(frequency: RefereeFrequency): void {
+    this.refereeFrequency.set(frequency);
+    this.refereePoolScroller()?.nativeElement.scrollTo({ top: 0 });
   }
 
   get uniqueJenisList(): string[] {
@@ -411,6 +447,9 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
 
   selectJawatan(jawatan: string): void {
     this.activeJawatan = this.activeJawatan === jawatan ? null : jawatan;
+    if (this.refereeFrequency() === 'recommended') {
+      this.selectRefereeFrequency(this.activeJawatan ? 'recommended' : 'all');
+    }
   }
 
   assignFromPool(ref: AppointmentPoolOfficial): void {
@@ -1646,6 +1685,7 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
     this.activeJawatan = null;
     this.refereeSearch = '';
     this.refereeJenisFilter = '';
+    this.refereeFrequency.set('all');
     this.expandedAuditId = null;
     this.auditData.clear();
     this.lantikanRequest = this.api.get<{ data: any[]; referees: AppointmentPoolOfficial[] }>(

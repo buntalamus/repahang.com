@@ -1067,19 +1067,20 @@
 
           <!-- RIGHT: Pool Referee Browser -->
           <div class="min-w-0">
+            @let candidates = filteredReferees;
             <div class="bg-white rounded-xl border border-slate-200 shadow-sm sticky top-4">
               <!-- Header -->
               <div class="px-4 py-3 border-b border-slate-200">
                 <div class="flex items-center justify-between">
                   <h3 class="text-xs font-bold text-slate-700 uppercase tracking-wide">Pool Pengadil</h3>
-                  <span class="text-xs text-slate-400">{{ refereeList.length }} pengadil</span>
+                  <span class="text-xs text-slate-600" role="status">{{ candidates.length }} daripada {{ refereeList.length }} pegawai</span>
                 </div>
                 @if (activeJawatan) {
                   <div class="mt-2 px-2.5 py-1.5 bg-pahang-black text-pahang-yellow rounded-lg text-xs font-semibold">
                     Pilih untuk: {{ activeJawatan }}
                   </div>
                 } @else {
-                  <p class="text-[11px] text-slate-400 mt-1.5">Klik "Pilih Pengadil" pada slot jawatan untuk mula melantik.</p>
+                  <p class="text-[11px] text-slate-600 mt-1.5">Pilih jawatan untuk melihat cadangan giliran.</p>
                 }
               </div>
 
@@ -1089,18 +1090,36 @@
                   <svg class="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
                   </svg>
-                  <input type="text" [(ngModel)]="refereeSearch" placeholder="Cari nama, daerah atau negeri..."
+                  <input type="search" [(ngModel)]="refereeSearch" aria-label="Cari calon dalam pool" placeholder="Cari nama, daerah atau negeri..."
                     class="w-full pl-8 pr-3 py-1.5 border border-slate-300 rounded-lg text-xs" />
                 </div>
+                <div role="group" aria-label="Kekerapan lantikan" class="flex flex-wrap gap-1">
+                  @for (option of frequencyOptions; track option.id) {
+                    <button type="button" (click)="selectRefereeFrequency(option.id)"
+                      [attr.aria-pressed]="refereeFrequency() === option.id"
+                      class="rounded border px-2 py-1 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2"
+                      [class]="refereeFrequency() === option.id ? 'border-pahang-black bg-pahang-black text-pahang-yellow' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-100'">
+                      {{ option.label }}
+                    </button>
+                  }
+                  @if (activeJawatan) {
+                    <button type="button" (click)="selectRefereeFrequency('recommended')"
+                      [attr.aria-pressed]="refereeFrequency() === 'recommended'"
+                      class="rounded border px-2 py-1 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2"
+                      [class]="refereeFrequency() === 'recommended' ? 'border-pahang-black bg-pahang-black text-pahang-yellow' : 'border-yellow-200 bg-yellow-50 text-yellow-950 hover:bg-yellow-100'">
+                      Cadangan Giliran ({{ recommendedReferees.length }})
+                    </button>
+                  }
+                </div>
                 @if (uniqueJenisList.length > 1) {
-                  <div class="flex flex-wrap gap-1">
-                    <button (click)="refereeJenisFilter = ''"
+                  <div role="group" aria-label="Jenis pegawai" class="flex flex-wrap gap-1">
+                    <button type="button" (click)="refereeJenisFilter = ''" [attr.aria-pressed]="!refereeJenisFilter"
                       class="px-2 py-0.5 rounded text-[10px] font-medium transition"
                       [class]="!refereeJenisFilter ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'">
                       Semua
                     </button>
                     @for (jenis of uniqueJenisList; track jenis) {
-                      <button (click)="refereeJenisFilter = jenis"
+                      <button type="button" (click)="refereeJenisFilter = jenis" [attr.aria-pressed]="refereeJenisFilter === jenis"
                         class="px-2 py-0.5 rounded text-[10px] font-medium transition"
                         [class]="refereeJenisFilter === jenis ? 'bg-slate-800 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'">
                         {{ jenis }}
@@ -1111,14 +1130,19 @@
               </div>
 
               <!-- Referee list -->
-              <div class="overflow-y-auto max-h-[520px] divide-y divide-slate-100">
-                @if (filteredReferees.length === 0) {
+              <div #refereePoolScroller class="overflow-y-auto max-h-[520px] divide-y divide-slate-100"
+                role="region" aria-label="Senarai calon pengadil" tabindex="0">
+                @if (candidates.length === 0) {
                   <div class="px-4 py-8 text-center">
-                    <p class="text-xs text-slate-400">Tiada pengadil dalam pool.</p>
-                    <p class="text-[11px] text-slate-400 mt-1">Tambah pengadil ke pool di tab Kejohanan.</p>
+                    @if (refereeList.length) {
+                      <p class="text-xs text-slate-600">Tiada calon sepadan dengan tapisan.</p>
+                    } @else {
+                      <p class="text-xs text-slate-600">Tiada pengadil dalam pool.</p>
+                      <p class="text-[11px] text-slate-600 mt-1">Tambah pengadil ke pool di tab Kejohanan.</p>
+                    }
                   </div>
                 }
-                @for (ref of filteredReferees; track ref.pool_id) {
+                @for (ref of candidates; track ref.pool_id) {
                   @let alreadyAssigned = isAssignedToCurrentMatch(ref);
                   @let regionCaution = getRegionCaution(ref);
                   <div class="px-4 py-3 transition-colors"
@@ -1173,9 +1197,7 @@
                               <span class="text-[10px] text-slate-400">· {{ ref.no_telefon }}</span>
                             }
                           </div>
-                          @if (ref.jumlah_lantikan_kejohanan > 0) {
-                            <p class="text-[10px] text-blue-500 mt-0.5">{{ ref.jumlah_lantikan_kejohanan }} lantikan dalam kejohanan ini</p>
-                          }
+                          <p class="text-[10px] text-blue-700 mt-0.5">{{ ref.jumlah_lantikan_kejohanan }} lantikan dalam kejohanan ini</p>
                         </div>
                       </div>
                       <!-- Assign button -->

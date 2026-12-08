@@ -23,11 +23,18 @@ export async function appointmentStatistics(request: Request, env: Env): Promise
   if (!user) return json({ error: true, message: 'Sesi tidak sah. Sila log masuk semula.' }, 401);
   if (user.role !== 'Admin') return json({ error: true, message: 'Hanya Admin boleh melihat statistik lantikan.' }, 403);
 
-  const raw = new URL(request.url).searchParams.get('kejohanan_id') ?? '';
+  const params = new URL(request.url).searchParams;
+  const raw = params.get('kejohanan_id') ?? '';
   const tournamentId = Number(raw);
   if (!/^[1-9]\d*$/.test(raw) || !Number.isSafeInteger(tournamentId)) {
     return json({ error: true, message: 'Kejohanan diperlukan.' }, 400);
   }
+  const group = params.get('kumpulan');
+  if (group !== null && group !== 'kup' && group !== 'ra') {
+    return json({ error: true, message: 'Kumpulan lantikan tidak sah.' }, 400);
+  }
+  const roleFilter = (column: string) => group === null ? ''
+    : `AND ${column} ${group === 'ra' ? '=' : '<>'} 'Penilai Pengadil'`;
   const tournament = await env.DB.prepare(`
     SELECT k.id, (SELECT COUNT(*) FROM jadual_perlawanan jp
       WHERE jp.kejohanan_id=k.id AND COALESCE(jp.status,'') NOT IN ('Dibatalkan','Ditangguhkan')) AS jumlah_perlawanan
@@ -43,6 +50,7 @@ export async function appointmentStatistics(request: Request, env: Env): Promise
       LEFT JOIN users u ON u.id=pp.pengadil_id
       LEFT JOIN pengadil_luar pl ON pl.id=pp.pengadil_luar_id
       WHERE pp.kejohanan_id=? AND (pp.pengadil_id IS NOT NULL OR pp.pengadil_luar_id IS NOT NULL)
+        ${roleFilter("trim(COALESCE(u.jenis_pengadil,pl.jenis_pengadil,''))")}
     `).bind(tournamentId).all<Official>(),
     env.DB.prepare(`
       SELECT lp.pengadil_id,lp.pengadil_luar_id,COALESCE(u.nama_penuh,pl.nama) AS nama_penuh,
@@ -54,6 +62,7 @@ export async function appointmentStatistics(request: Request, env: Env): Promise
       LEFT JOIN pengadil_luar pl ON pl.id=lp.pengadil_luar_id
       WHERE jp.kejohanan_id=? AND ${ACTIVE_TOURNAMENT_APPOINTMENT_SQL}
         AND (lp.pengadil_id IS NOT NULL OR lp.pengadil_luar_id IS NOT NULL)
+        ${roleFilter('lp.jawatan')}
       GROUP BY jp.id,lp.pengadil_id,lp.pengadil_luar_id
     `).bind(tournamentId).all<Assignment>(),
   ]);
