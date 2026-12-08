@@ -30,7 +30,8 @@ const {adminAppointments}=await import(`data:text/javascript,${encodeURIComponen
 const db=new DatabaseSync(':memory:');
 db.exec(`
   CREATE TABLE kejohanan(id INTEGER PRIMARY KEY,peringkat_kejohanan TEXT);
-  CREATE TABLE jadual_perlawanan(id INTEGER PRIMARY KEY,kejohanan_id INTEGER);
+  CREATE TABLE jadual_perlawanan(id INTEGER PRIMARY KEY,kejohanan_id INTEGER,
+    kategori TEXT,pasukan_home TEXT,pasukan_away TEXT,status TEXT);
   CREATE TABLE users(id INTEGER PRIMARY KEY,nama_penuh TEXT,no_telefon TEXT,email TEXT,
     jenis_pengadil TEXT,daerah TEXT,negeri TEXT,telegram_chat_id INTEGER);
   CREATE TABLE pengadil_luar(id INTEGER PRIMARY KEY,nama TEXT,no_tel TEXT,emel TEXT,
@@ -41,7 +42,7 @@ db.exec(`
   CREATE TABLE pool_pengadil(id INTEGER PRIMARY KEY,kejohanan_id INTEGER,
     pengadil_id INTEGER,pengadil_luar_id INTEGER);
   INSERT INTO kejohanan VALUES(7,'Negeri');
-  INSERT INTO jadual_perlawanan VALUES(10,7),(11,7);
+  INSERT INTO jadual_perlawanan(id,kejohanan_id) VALUES(10,7),(11,7);
   INSERT INTO users VALUES(3,'Ahmad','011','a@example.test','Pengadil','Bera','Pahang',NULL);
   INSERT INTO pengadil_luar VALUES(8,'Zain','012',NULL,'Penilai Pengadil','Kuantan','Pahang',12345);
   INSERT INTO lantikan_pengadil VALUES
@@ -59,7 +60,7 @@ db.exec(`
 `);
 let reads=0;
 const env={DB:{prepare:(sql)=>{
-  assert.match(sql,/^\s*SELECT\s/i,'GET must not mutate appointments');
+  assert.match(sql,/^\s*(?:SELECT|WITH)\s/i,'GET must not mutate appointments');
   return {bind:(...values)=>({
     first:async()=>{reads++;return db.prepare(sql).get(...values)??null;},
     all:async()=>{reads++;return {results:db.prepare(sql).all(...values)};},
@@ -87,6 +88,7 @@ assert.equal(payload.data[0].negeri,'Pahang');
 assert.equal(payload.data[1].daerah,'Kuantan');
 assert.equal(payload.data[1].negeri,'Pahang');
 assert.equal(payload.referees.length,2);
+assert.ok(payload.referees.every((item)=>item.sejarah_lantikan_pasukan.length===0));
 assert.equal(payload.referees.find((item)=>item.pengadil_id===3).jumlah_lantikan_kejohanan,2);
 assert.equal(payload.referees.find((item)=>item.pengadil_luar_id===8).wilayah,'Kuantan');
 assert.equal(payload.referees.find((item)=>item.pengadil_id===3).contact_channel_required,1);
@@ -103,6 +105,49 @@ refreshed=await (await adminAppointments(new Request(url),env)).json();
 assert.equal(refreshed.referees.find(r=>r.pengadil_id===3).inactive_official,1);
 assert.doesNotMatch(JSON.stringify(payload),/12345/);
 assert.equal(db.prepare('SELECT COUNT(*) AS n FROM lantikan_pengadil').get().n,3);
+
+// Each team has its own two-fixture window. Team sides and KUP roles can change.
+db.exec(`
+  UPDATE jadual_perlawanan SET tarikh='2099-01-20',kategori='B18',
+    pasukan_home='Pasukan A',pasukan_away='Pasukan B' WHERE id=10;
+  INSERT INTO jadual_perlawanan(id,kejohanan_id,kategori,pasukan_home,pasukan_away,tarikh,masa,status) VALUES
+    (12,7,'B18','Pasukan A','C','2099-01-16','16:00','Selesai'),
+    (13,7,'B18','C',' pasukan a ','2099-01-17','16:00','Selesai'),
+    (14,7,'B18','Pasukan A','D','2099-01-20','15:00','Disahkan'),
+    (15,7,'B18','Pasukan B','E','2099-01-18','16:00','Selesai'),
+    (16,7,'B18','F','Pasukan B','2099-01-19','16:00','Selesai'),
+    (17,7,'B18','Pasukan A','Pasukan B','2099-01-20','17:00','Disahkan'),
+    (18,7,'B18','Pasukan A','Pasukan B','2099-01-20','15:30','Dibatalkan'),
+    (19,7,'B18','Pasukan A','Pasukan B','2099-01-20','15:45','Ditangguhkan'),
+    (20,7,'B16','Pasukan A','Pasukan B','2099-01-20','15:50','Disahkan'),
+    (21,8,'B18','Pasukan A','Pasukan B','2099-01-20','15:55','Disahkan'),
+    (22,7,'B18','Pasukan B','G','2099-01-17','18:00','Selesai'),
+    (23,7,'B18','Pasukan A','Pasukan B','2099-01-20','16:00','Disahkan');
+  INSERT INTO lantikan_pengadil(jadual_id,jawatan,status,pengadil_id,pengadil_luar_id) VALUES
+    (12,'Penilai Pengadil','Diterima',NULL,8),
+    (13,'Pengadil','Diterima',3,NULL),
+    (13,'Penolong Pengadil 1','Diterima',3,NULL),
+    (13,'Penilai Pengadil','Belum Jawab',NULL,8),
+    (14,'Penolong Pengadil 2','Diterima',3,NULL),
+    (14,'Penilai Pengadil','Diterima',NULL,8),
+    (15,'Pengadil','Diterima',3,NULL),
+    (15,'Penilai Pengadil','Ditolak',NULL,8),
+    (16,'Penilai Pengadil','Diterima',NULL,8),
+    (17,'Penilai Pengadil','Diterima',NULL,8),
+    (18,'Penilai Pengadil','Diterima',NULL,8),
+    (19,'Penilai Pengadil','Diterima',NULL,8),
+    (20,'Penilai Pengadil','Diterima',NULL,8),
+    (21,'Penilai Pengadil','Diterima',NULL,8),
+    (22,'Penilai Pengadil','Diterima',NULL,8),
+    (23,'Penilai Pengadil','Diterima',NULL,8);
+`);
+refreshed=await (await adminAppointments(new Request(url),env)).json();
+assert.deepEqual(refreshed.referees.find(r=>r.pengadil_id===3).sejarah_lantikan_pasukan,[
+  {pasukan:'Pasukan A',jumlah:2},{pasukan:'Pasukan B',jumlah:1},
+]);
+assert.deepEqual(refreshed.referees.find(r=>r.pengadil_luar_id===8).sejarah_lantikan_pasukan,[
+  {pasukan:'Pasukan A',jumlah:1},{pasukan:'Pasukan B',jumlah:1},
+]);
 db.close();
 const snapshotPath=new URL('../../output/cloudflare/refpahang_2026-10-13_hanafi51_v2.sqlite',import.meta.url);
 if (existsSync(snapshotPath)) {
@@ -114,7 +159,7 @@ if (existsSync(snapshotPath)) {
     GROUP BY lp.jadual_id HAVING COUNT(*)>=3 LIMIT 1`).get();
   assert.ok(match,'Imported D1 snapshot must have an appointed match with a pool');
   const snapshotEnv={DB:{prepare:(sql)=>{
-    assert.match(sql,/^\s*SELECT\s/i);
+    assert.match(sql,/^\s*(?:SELECT|WITH)\s/i);
     return {bind:(...values)=>({
       first:async()=>snapshot.prepare(sql).get(...values)??null,
       all:async()=>({results:snapshot.prepare(sql).all(...values)}),
@@ -127,4 +172,4 @@ if (existsSync(snapshotPath)) {
   assert.ok(data.referees.length>0);
   fixture.close();
 }
-console.log('admin appointments: role guard, match scope, pool counts, region and read-only contract passed');
+console.log('admin appointments: role guard, match scope, team history, pool counts, region and read-only contract passed');

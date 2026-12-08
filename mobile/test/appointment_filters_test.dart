@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:refpahang/api.dart';
 import 'package:refpahang/screens/lantikan_admin_screen.dart';
+import 'package:refpahang/screens/lantik_screen.dart';
 import 'package:refpahang/theme.dart';
 
 void main() {
@@ -13,6 +14,25 @@ void main() {
     Api.instance.user.value = SessionUser({'id': 1, 'role': 'Admin'});
     final interceptor = InterceptorsWrapper(onRequest: (options, handler) {
       requests.add(options);
+      if (options.path == '/api/lantikan.php') {
+        handler.resolve(Response(requestOptions: options, statusCode: 200, data: {
+          'error': false,
+          'message': 'Pegawai dilantik.',
+          'data': [],
+          'referees': [
+            {
+              'pengadil_id': 11,
+              'nama_penuh': 'Calon Bersejarah',
+              'sejarah_lantikan_pasukan': [
+                {'pasukan': 'Pasukan A', 'jumlah': 2},
+                {'pasukan': 'Pasukan B', 'jumlah': 1},
+              ],
+            },
+            {'pengadil_id': 12, 'nama_penuh': 'Calon Lain'},
+          ],
+        }));
+        return;
+      }
       final data = switch (options.path) {
         '/api/kejohanan.php' => [
           {'id': 1, 'nama': 'Piala Admin', 'status': 'Aktif', 'jumlah_perlawanan': 100},
@@ -117,5 +137,25 @@ void main() {
     await tester.tap(find.byType(TextField));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('team history warns in the picker and keeps the usual save action', (tester) async {
+    await tester.pumpWidget(MaterialApp(theme: buildTheme(), home: const LantikScreen(match: {
+      'id': 25, 'pasukan_home': 'Pasukan A', 'pasukan_away': 'Pasukan B',
+    })));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Tekan untuk melantik').first);
+    await tester.pumpAndSettle();
+    expect(find.text('⚠ Pasukan A · 2×'), findsOneWidget);
+    expect(find.text('⚠ Pasukan B · 1×'), findsOneWidget);
+    expect(find.descendant(
+      of: find.ancestor(of: find.text('Calon Lain'), matching: find.byType(ListTile)),
+      matching: find.textContaining('⚠'),
+    ), findsNothing);
+    await tester.tap(find.text('Calon Bersejarah'));
+    await tester.pumpAndSettle();
+    final post = requests.singleWhere((request) => request.method == 'POST');
+    expect(post.path, '/api/lantikan.php');
+    expect(post.data, {'jadual_id': 25, 'jawatan': 'Pengadil', 'pengadil_id': 11});
   });
 }

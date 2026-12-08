@@ -24,6 +24,21 @@ const NOTIFY_TIMEOUT_MS = 90_000;
 type DirectLinkType = 'accept_url' | 'reject_url' | 'ra_form_url' | 'telegram_link_url';
 type ManualDeliveryType = 'appointment' | 'ra_form' | 'telegram_link';
 
+interface AppointmentPoolOfficial extends RefereeOrigin {
+  pool_id: number;
+  pengadil_id: number | null;
+  pengadil_luar_id: number | null;
+  nama_penuh: string | null;
+  no_telefon: string | null;
+  jenis_pengadil: string | null;
+  jenis_sumber: 'Berdaftar' | 'Luar';
+  inactive_official: number;
+  contact_channel_required: number;
+  app_linked: number;
+  jumlah_lantikan_kejohanan: number;
+  sejarah_lantikan_pasukan?: { pasukan: string; jumlah: number }[];
+}
+
 interface LantikanAuditEvent {
   id: number;
   event_type: string;
@@ -276,7 +291,7 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
   selectedJadual: any = null;
   loadingLantikan = false;
   lantikanList: any[] = [];
-  refereeList: any[] = [];
+  refereeList: AppointmentPoolOfficial[] = [];
   selectedReferee: Record<string, string> = {};
   sendingNotif = false;
   activeJawatan: string | null = null;
@@ -286,7 +301,7 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
   auditLoadingIds = new Set<number>();
   auditData = new Map<number, LantikanAuditData>();
 
-  get filteredReferees(): any[] {
+  get filteredReferees(): AppointmentPoolOfficial[] {
     let list = this.refereeList;
     if (this.refereeSearch) {
       const s = this.refereeSearch.toLowerCase();
@@ -304,7 +319,7 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
   }
 
   get uniqueJenisList(): string[] {
-    return [...new Set(this.refereeList.map(r => r.jenis_pengadil).filter(Boolean))];
+    return [...new Set(this.refereeList.map(r => r.jenis_pengadil).filter((jenis): jenis is string => !!jenis))];
   }
 
   getRegionLabel(kejohanan: any = this.selectedKejohanan): string {
@@ -364,11 +379,13 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
     this.activeJawatan = this.activeJawatan === jawatan ? null : jawatan;
   }
 
-  assignFromPool(ref: any): void {
+  assignFromPool(ref: AppointmentPoolOfficial): void {
     if (!this.activeJawatan || !this.selectedJadual) return;
     const jawatan = this.activeJawatan;
     this.confirmTitle = 'Sahkan Lantikan';
-    this.confirmMessage = `Lantik ${ref.nama_penuh} sebagai ${jawatan}?`;
+    const history = ref.sejarah_lantikan_pasukan?.map(item => `${item.pasukan} · ${item.jumlah}×`).join(', ');
+    this.confirmMessage = `Lantik ${ref.nama_penuh} sebagai ${jawatan}?`
+      + (history ? ` Amaran lantikan berulang · ${history}.` : '');
     this.confirmType = 'warning';
     this.confirmBtnText = 'Lantik';
     this.confirmFn = () => {
@@ -390,7 +407,7 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
     this.showConfirmModal = true;
   }
 
-  getJenisBadgeClass(jenis: string): string {
+  getJenisBadgeClass(jenis: string | null): string {
     if (jenis === 'Pengadil Kebangsaan') return 'bg-amber-50 text-amber-700 border-amber-200';
     if (jenis === 'Kelas 1') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
     if (jenis === 'Kelas 2') return 'bg-sky-50 text-sky-700 border-sky-200';
@@ -405,6 +422,7 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
   ] as const;
   private jadualLantikanRequest?: Subscription;
   private jadualRequest?: Subscription;
+  private lantikanRequest?: Subscription;
   private poolRequest?: Subscription;
   private pengerusiRequest?: Subscription;
   readonly jadualError = signal('');
@@ -412,10 +430,12 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
   private cancelTournamentRequests(): void {
     this.jadualLantikanRequest?.unsubscribe();
     this.jadualRequest?.unsubscribe();
+    this.lantikanRequest?.unsubscribe();
     this.poolRequest?.unsubscribe();
     this.pengerusiRequest?.unsubscribe();
     this.loadingJadualLantikan = false;
     this.loadingJadual = false;
+    this.loadingLantikan = false;
     this.loadingPool = false;
     this.loadingPengerusi = false;
     this.jadualError.set('');
@@ -1575,14 +1595,19 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
   }
 
   loadLantikan(jadualId: number): void {
+    this.lantikanRequest?.unsubscribe();
     this.loadingLantikan = true;
+    this.lantikanList = [];
+    this.refereeList = [];
     this.selectedReferee = {};
     this.activeJawatan = null;
     this.refereeSearch = '';
     this.refereeJenisFilter = '';
     this.expandedAuditId = null;
     this.auditData.clear();
-    this.api.get<any>('lantikan.php', { jadual_id: jadualId.toString() }).subscribe({
+    this.lantikanRequest = this.api.get<{ data: any[]; referees: AppointmentPoolOfficial[] }>(
+      'lantikan.php', { jadual_id: jadualId.toString() },
+    ).subscribe({
       next: (res) => {
         this.lantikanList = res.data || [];
         this.refereeList = res.referees || [];

@@ -1,6 +1,14 @@
 [
   {
     "release_version": "1.4.0+8",
+    "patch": 17,
+    "date": "2026-12-08",
+    "changes": [
+      "Admin dan PP Daerah melihat amaran pada calon yang pernah menerima lantikan dalam dua perlawanan terdahulu setiap pasukan. Lantikan masih boleh disimpan seperti biasa."
+    ]
+  },
+  {
+    "release_version": "1.4.0+8",
     "patch": 16,
     "date": "2026-12-05",
     "changes": [

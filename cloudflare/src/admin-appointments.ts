@@ -8,7 +8,11 @@ import {auditMetaFrom} from './php/lantikan-audit';
 import type {Env} from './types';
 
 type Tournament = {kejohanan_id:number;peringkat_kejohanan:string;tarikh:string;masa:string|null};
-type PoolOfficial = Record<string,unknown> & {daerah:string|null;negeri:string|null};
+type OfficialIds = {pengadil_id:number|null;pengadil_luar_id:number|null};
+type PoolOfficial = OfficialIds & Record<string,unknown> & {daerah:string|null;negeri:string|null};
+type TeamHistory = {pasukan:string;jumlah:number};
+
+const officialKey = (official:OfficialIds) => `${official.pengadil_id ?? ''}:${official.pengadil_luar_id ?? ''}`;
 
 /** Admin match assignment view and the write actions of api/lantikan.php. */
 export async function adminAppointments(request:Request,env:Env):Promise<Response> {
@@ -35,7 +39,7 @@ export async function adminAppointments(request:Request,env:Env):Promise<Respons
     WHERE jp.id=? LIMIT 1
   `).bind(jadualId).first<Tournament>();
   if (!tournament) return json({error:true,message:'Perlawanan tidak dijumpai.'},404);
-  const [assignments,pool]=await Promise.all([
+  const [assignments,pool,history]=await Promise.all([
     env.DB.prepare(`
       SELECT lp.id,lp.jawatan,lp.status,lp.komen,lp.tarikh_jawab,lp.notif_hantar,
         lp.tg_notif_hantar,lp.tarikh_notif,lp.created_at,
@@ -88,11 +92,45 @@ export async function adminAppointments(request:Request,env:Env):Promise<Respons
       LEFT JOIN pengadil_luar pl ON pl.id=pp.pengadil_luar_id
       WHERE pp.kejohanan_id=? ${user.role==='PP Daerah' ? `AND pp.pengadil_luar_id IS NULL AND ${localOfficialSql('u')}` : ''} ORDER BY nama_penuh ASC
     `).bind(jadualId,tournament.kejohanan_id,...(user.role==='PP Daerah' ? [districtOf(user)] : [])).all<PoolOfficial>(),
+    env.DB.prepare(`
+      WITH target AS (
+        SELECT kejohanan_id,tarikh,time(masa) AS masa,kategori,pasukan_home,pasukan_away
+        FROM jadual_perlawanan WHERE id=?
+      ), teams AS (
+        SELECT trim(pasukan_home) COLLATE NOCASE AS pasukan FROM target
+        UNION SELECT trim(pasukan_away) FROM target
+      ), previous_matches AS (
+        SELECT jp.id,teams.pasukan,ROW_NUMBER() OVER (
+          PARTITION BY teams.pasukan ORDER BY jp.tarikh DESC,time(jp.masa) DESC,jp.id DESC
+        ) AS urutan
+        FROM target JOIN jadual_perlawanan jp ON jp.kejohanan_id=target.kejohanan_id
+        JOIN teams ON teams.pasukan=trim(jp.pasukan_home) COLLATE NOCASE
+          OR teams.pasukan=trim(jp.pasukan_away) COLLATE NOCASE
+        WHERE lower(teams.pasukan) NOT IN ('','-','—','n/a','tiada')
+          AND (jp.tarikh,time(jp.masa)) < (target.tarikh,target.masa)
+          AND COALESCE(jp.status,'') NOT IN ('Dibatalkan','Ditangguhkan')
+          AND (trim(COALESCE(target.kategori,''))='' OR trim(COALESCE(jp.kategori,''))=''
+            OR trim(jp.kategori)=trim(target.kategori) COLLATE NOCASE)
+      )
+      SELECT lp.pengadil_id,lp.pengadil_luar_id,pm.pasukan,COUNT(DISTINCT pm.id) AS jumlah
+      FROM previous_matches pm JOIN lantikan_pengadil lp ON lp.jadual_id=pm.id
+      WHERE pm.urutan<=2 AND lp.status='Diterima'
+      GROUP BY lp.pengadil_id,lp.pengadil_luar_id,pm.pasukan
+      ORDER BY pm.pasukan COLLATE NOCASE
+    `).bind(jadualId).all<OfficialIds & TeamHistory>(),
   ]);
+  const historyByOfficial=new Map<string,TeamHistory[]>();
+  for (const row of history.results) {
+    const key=officialKey(row);
+    const entries=historyByOfficial.get(key) ?? [];
+    entries.push({pasukan:row.pasukan,jumlah:row.jumlah});
+    historyByOfficial.set(key,entries);
+  }
   const state=tournament.peringkat_kejohanan==='Negeri';
   const started=hasMatchStarted(tournament.tarikh,tournament.masa ?? '');
   return json({error:false,data:assignments.results,
     referees:pool.results.map((official)=>({...official,
+      sejarah_lantikan_pasukan:historyByOfficial.get(officialKey(official)) ?? [],
       contact_channel_required:started ? 0 : official.contact_channel_required,
       wilayah:(state ? official.daerah : official.negeri) || '-'})),
     region_label:state ? 'Daerah' : 'Negeri'});

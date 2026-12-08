@@ -1110,6 +1110,18 @@
                              [class.hover:text-blue-600]="ref.pengadil_id"
                              [class.hover:underline]="ref.pengadil_id"
                              (click)="ref.pengadil_id && profileModal.open(ref.pengadil_id)">{{ ref.nama_penuh }}</p>
+                          @if (ref.sejarah_lantikan_pasukan?.length) {
+                            <div class="mt-1 flex flex-wrap gap-1">
+                              @for (history of ref.sejarah_lantikan_pasukan; track history.pasukan) {
+                                <span class="rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-900"
+                                      title="Lantikan dalam dua perlawanan terdahulu pasukan">
+                                  <span aria-hidden="true">⚠</span>
+                                  <span class="sr-only">Amaran lantikan berulang</span>
+                                  {{ history.pasukan }} · {{ history.jumlah }}×
+                                </span>
+                              }
+                            </div>
+                          }
                           @if (regionCaution) {
                             <p class="mt-1 text-[11px] font-semibold text-red-800">⚠ {{ regionCaution }}</p>
                           }

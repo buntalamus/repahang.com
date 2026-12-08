@@ -291,18 +291,31 @@ class _PoolPickerState extends State<_PoolPicker> {
                     final r = list[index];
                     final needsChannel = '${r['contact_channel_required']}' == '1';
                     final inactive = '${r['inactive_official']}' == '1';
+                    final history = (r['sejarah_lantikan_pasukan'] as List? ?? [])
+                        .whereType<Map<String, dynamic>>();
                     return ListTile(
                       enabled: !needsChannel && !inactive,
                       onTap: () => Navigator.pop(context, r),
                       leading: Avatar(name: text(r['nama_penuh'], ''), radius: 20),
                       title: Text(text(r['nama_penuh']), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
-                      subtitle: Text(
-                        inactive
+                      subtitle: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(inactive
                             ? 'Tidak aktif — tidak boleh dilantik'
                             : needsChannel
                             ? 'Perlu Telegram atau notifikasi aplikasi mudah alih'
                             : '${text(r['jenis_pengadil'])} · ${text(r['wilayah'])} · ${text(r['jumlah_lantikan_kejohanan'], '0')} lantikan',
-                        style: TextStyle(fontSize: 12, color: needsChannel || inactive ? Tw.rose600 : AppColors.muted),
+                            style: TextStyle(fontSize: 12, color: needsChannel || inactive ? Tw.rose600 : AppColors.muted),
+                          ),
+                          for (final entry in history)
+                            Text(
+                              '⚠ ${entry['pasukan']} · ${entry['jumlah']}×',
+                              semanticsLabel: 'Amaran lantikan berulang. ${entry['pasukan']}, ${entry['jumlah']} kali.',
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Tw.amber900),
+                            ),
+                        ],
                       ),
                       trailing: r['jenis_sumber'] == 'Luar' ? const Pill('Luar', (Tw.purple50, Tw.purple700)) : null,
                     );
