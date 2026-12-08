@@ -1,17 +1,6 @@
 <section aria-labelledby="appointment-statistics-title" class="min-w-0 space-y-4">
-  <div class="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-pahang-black p-4 shadow-sm sm:p-5">
-    <h2 id="appointment-statistics-title" class="text-lg font-bold text-pahang-yellow">Statistik Lantikan</h2>
-    <label class="flex w-full flex-wrap items-center gap-2 text-sm font-semibold text-white sm:w-auto">
-      Kejohanan
-      <select [ngModel]="tournamentId()" (ngModelChange)="selectTournament($event)"
-        class="w-full max-w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-medium text-slate-900 sm:w-80">
-        <option [ngValue]="null" disabled>Pilih kejohanan</option>
-        @for (tournament of tournaments(); track tournament.id) {
-          <option [ngValue]="tournament.id">{{ tournament.nama }}</option>
-        }
-      </select>
-    </label>
-  </div>
+  <app-appointment-report-header headingId="appointment-statistics-title" heading="Statistik Lantikan"
+    [tournaments]="tournaments()" [tournamentId]="tournamentId()" (tournamentChange)="selectTournament($event)" />
 
   <div role="group" aria-label="Kumpulan lantikan" class="flex w-fit flex-wrap gap-1 rounded-lg border border-slate-200 bg-white p-1 shadow-sm">
     @for (tab of groups; track tab.id) {

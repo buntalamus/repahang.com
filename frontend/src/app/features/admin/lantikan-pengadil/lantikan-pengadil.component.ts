@@ -3,7 +3,7 @@ import { AuthService } from '../../../core/services/auth.service';
 import { ChangeDetectorRef, Component, ElementRef, OnInit, OnDestroy, inject, signal, viewChild } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { environment } from '../../../../environments/environment';
-import { DatePipe, NgTemplateOutlet, SlicePipe } from '@angular/common';
+import { DatePipe, SlicePipe } from '@angular/common';
 import { ApiService } from '../../../core/services/api.service';
 import { ToastService } from '../../../core/services/toast.service';
 import { ProfileModalService } from '../../../core/services/profile-modal.service';
@@ -13,6 +13,7 @@ import { ConfirmModalComponent } from '../../../shared/components/confirm-modal/
 import { matchesJadualSearch } from './jadual-search';
 import { JadualDayFilterComponent, type JadualDayOption } from './jadual-day-filter.component';
 import { AppointmentStatisticsComponent } from './appointment-statistics.component';
+import { AppointmentReportHeaderComponent } from './appointment-report-header.component';
 import { teamRegionCaution, type RefereeOrigin, type MatchTeamOrigins } from './team-region-caution';
 import * as XLSX from 'xlsx';
 
@@ -182,7 +183,7 @@ interface PengerusiCandidate {
 
 @Component({
   selector: 'app-lantikan-pengadil',
-  imports: [FormsModule, DatePipe, NgTemplateOutlet, SlicePipe, LoadingComponent, ConfirmModalComponent, C13ReportsComponent,
+  imports: [FormsModule, DatePipe, SlicePipe, LoadingComponent, ConfirmModalComponent, C13ReportsComponent, AppointmentReportHeaderComponent,
     JadualDayFilterComponent, AppointmentStatisticsComponent],
   templateUrl: './lantikan-pengadil.component.html',
   styles: [`

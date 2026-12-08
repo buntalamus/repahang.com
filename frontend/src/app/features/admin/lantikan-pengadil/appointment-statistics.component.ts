@@ -4,6 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { catchError, map, of, startWith, switchMap } from 'rxjs';
 import { ApiService } from '../../../core/services/api.service';
 import { LoadingComponent } from '../../../shared/components/loading/loading.component';
+import { AppointmentReportHeaderComponent } from './appointment-report-header.component';
 
 interface OfficialStatistics {
   id: string;
@@ -37,7 +38,7 @@ type AppointmentGroup = 'kup' | 'ra';
 
 @Component({
   selector: 'app-appointment-statistics',
-  imports: [FormsModule, LoadingComponent],
+  imports: [FormsModule, LoadingComponent, AppointmentReportHeaderComponent],
   templateUrl: './appointment-statistics.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })

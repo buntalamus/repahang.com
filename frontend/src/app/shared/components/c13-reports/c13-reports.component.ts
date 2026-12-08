@@ -12,6 +12,7 @@ import { filterMatchReports, groupMatchReports, monitorMatchReports, REPORT_MONI
   selector: 'app-c13-reports',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [DatePipe],
+  host: { class: 'block min-w-0' },
   templateUrl: './c13-reports.component.html',
 })
 export class C13ReportsComponent {
@@ -51,10 +52,14 @@ export class C13ReportsComponent {
     return this.groups().map(group => monitorMatchReports(group, now));
   });
   readonly summary = computed(() => [
-    { id: 'all', label: 'Bilangan perlawanan', count: this.rows().length },
-    { id: 'sentC12', label: 'C12 dihantar', count: this.rows().filter(row => row.c12.length).length },
-    { id: 'sentC13', label: 'C13 dihantar', count: this.rows().filter(row => row.c13.length).length },
-    { id: 'attention', label: 'Perlu perhatian', count: this.rows().filter(row => row.attention).length },
+    { id: 'all', label: 'Bilangan perlawanan', count: this.rows().length,
+      tone: 'border-yellow-200 bg-yellow-50 text-yellow-950' },
+    { id: 'sentC12', label: 'C12 dihantar', count: this.rows().filter(row => row.c12.length).length,
+      tone: 'border-emerald-200 bg-emerald-50 text-emerald-900' },
+    { id: 'sentC13', label: 'C13 dihantar', count: this.rows().filter(row => row.c13.length).length,
+      tone: 'border-blue-200 bg-blue-50 text-blue-900' },
+    { id: 'attention', label: 'Perlu perhatian', count: this.rows().filter(row => row.attention).length,
+      tone: 'border-amber-200 bg-amber-50 text-amber-950' },
   ] as const);
   readonly filtered = computed(() => filterMatchReports(this.rows(), this.query(), this.filter()));
 
@@ -105,6 +110,11 @@ export class C13ReportsComponent {
 
   load(): void {
     this.refresh.update(value => value + 1);
+  }
+
+  selectFilter(value: string): void {
+    const option = this.filterOptions.find(item => item.id === value);
+    if (option) this.filter.set(option.id);
   }
 
   pdf(report: Report, mode: 'preview' | 'download'): string {
