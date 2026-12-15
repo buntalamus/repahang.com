@@ -198,9 +198,17 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
   private readonly auth = inject(AuthService);
   readonly isDistrict = this.auth.currentUser?.role === 'PP Daerah';
   readonly districtName = this.auth.currentUser?.persatuan_nama || 'daerah anda';
-  ownerFilter = '';
+  ownerFilter: string | null = this.isDistrict ? '' : null;
   get appointmentOwners(): string[] {
-    return [...new Set<string>(this.kejohananList.map(k=>String(k.lantikan_daerah_nama || 'Admin Negeri'))) ].sort();
+    return [...new Set<string>(this.kejohananList
+      .filter(tournament => tournament.lantikan_persatuan_id != null)
+      .map(tournament => tournament.lantikan_daerah_nama || 'PP Daerah'))].sort();
+  }
+
+  matchesOwnerFilter(tournament: { lantikan_persatuan_id?: number | null; lantikan_daerah_nama?: string | null }): boolean {
+    if (this.isDistrict || this.ownerFilter === '') return true;
+    if (tournament.lantikan_persatuan_id == null) return this.ownerFilter === null;
+    return this.ownerFilter === (tournament.lantikan_daerah_nama || 'PP Daerah');
   }
 
 
@@ -490,9 +498,9 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
   }
 
   // Jadual Lantikan (report + pengesahan)
-  readonly appointmentSource = signal<'all' | 'admin' | 'pp'>('all');
+  readonly appointmentSource = signal<'all' | 'admin' | 'pp'>(this.isDistrict ? 'all' : 'admin');
   readonly appointmentViews = [
-    {id:'admin',label:'Admin sahaja'}, {id:'pp',label:'PP sahaja'}, {id:'all',label:'Kedua-dua lantikan'},
+    {id:'admin',label:'Lantikan oleh Admin'}, {id:'pp',label:'PP sahaja'}, {id:'all',label:'Kedua-dua lantikan'},
   ] as const;
   private jadualLantikanRequest?: Subscription;
   private jadualRequest?: Subscription;
@@ -540,9 +548,13 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
     return this.kejohananList.filter(tournament=>source==='all'
       || (tournament.lantikan_persatuan_id==null ? 'admin' : 'pp')===source);
   }
+  get selectedReportTournamentId(): number | null {
+    return this.reportTournaments.some(tournament => tournament.id === this.selectedKejohananId)
+      ? this.selectedKejohananId : null;
+  }
   selectReportTournament(id:number): void {
     if (this.selectedKejohananId===id) return;
-    const tournament=this.kejohananList.find(item=>item.id===id);
+    const tournament=this.reportTournaments.find(item=>item.id===id);
     if (tournament) this.selectKejohanan(tournament);
   }
   loadingJadualLantikan = false;
@@ -595,14 +607,15 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
   }
 
   loadJadualLantikan(): void {
-    if (!this.selectedKejohananId) return;
+    const tournamentId = this.selectedReportTournamentId;
+    if (!tournamentId) return;
     this.jadualLantikanRequest?.unsubscribe();
     this.loadingJadualLantikan = true;
     this.jadualLantikanError.set('');
     this.jadualLantikanData = null;
     this.selectedMatchIds.clear();
     this.jadualLantikanRequest = this.api.get<ScheduleReportResponse>('jadual-lantikan-report.php', {
-      kejohanan_id: this.selectedKejohananId.toString(), appointment_source:this.appointmentSource(),
+      kejohanan_id: tournamentId.toString(), appointment_source:this.appointmentSource(),
     }).subscribe({
       next: (res) => {
         this.cdr.markForCheck();
@@ -766,8 +779,7 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
   // ===================== KEJOHANAN =====================
 
   get filteredKejohanan(): any[] {
-    let list = this.kejohananList;
-    if (this.ownerFilter) list = list.filter(k=>(k.lantikan_daerah_nama || 'Admin Negeri')===this.ownerFilter);
+    let list = this.kejohananList.filter(tournament => this.matchesOwnerFilter(tournament));
     if (this.kejohananSearch) {
       const s = this.kejohananSearch.toLowerCase();
       list = list.filter(k =>
@@ -866,8 +878,6 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
     this.jadualSearch = '';
     this.changeJadualDate('');
     this.resetPengerusiState();
-    const ownerSource=k.lantikan_persatuan_id==null ? 'admin' : 'pp';
-    if (this.appointmentSource()!=='all' && this.appointmentSource()!==ownerSource) this.appointmentSource.set(ownerSource);
     this.selectedKejohanan = k;
     this.selectedKejohananId = k.id;
     this.clearLaporanFilters();

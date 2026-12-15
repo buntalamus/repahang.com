@@ -91,6 +91,43 @@ try {
   component.ngOnDestroy();
   assert.ok(requests.every(request => !request.response.observed));
 
+  const adminTournament = {id: 3, nama: 'Kejohanan Admin', lantikan_persatuan_id: null};
+  const districtTournament = {id: 4, nama: 'Kejohanan PP', lantikan_persatuan_id: 10, lantikan_daerah_nama: 'PP Pekan'};
+  const missingDistrictName = {id: 5, nama: 'Kejohanan PP 2', lantikan_persatuan_id: 11};
+  const admin = runInInjectionContext(injector, () => new LantikanPengadilComponent(api, {}, {}));
+  admin.kejohananList = [districtTournament, adminTournament, missingDistrictName];
+  assert.deepEqual(admin.filteredKejohanan, [adminTournament]);
+  admin.ownerFilter = '';
+  assert.deepEqual(admin.filteredKejohanan, admin.kejohananList);
+  admin.ownerFilter = 'PP Pekan';
+  assert.deepEqual(admin.filteredKejohanan, [districtTournament]);
+  admin.selectKejohanan(districtTournament);
+  const beforeOpeningReport = requests.length;
+  admin.openTab('jadual-lantikan');
+  assert.equal(admin.appointmentSource(), 'admin');
+  assert.deepEqual(admin.reportTournaments, [adminTournament]);
+  assert.equal(admin.selectedReportTournamentId, null);
+  assert.equal(requests.length, beforeOpeningReport);
+  admin.selectReportTournament(adminTournament.id);
+  assert.equal(admin.selectedReportTournamentId, adminTournament.id);
+  assert.deepEqual(last('jadual-lantikan-report.php').params, {kejohanan_id: '3', appointment_source: 'admin'});
+  admin.changeAppointmentSource('pp');
+  assert.deepEqual(admin.reportTournaments, [districtTournament, missingDistrictName]);
+  assert.deepEqual(last('jadual-lantikan-report.php').params, {kejohanan_id: '4', appointment_source: 'pp'});
+  admin.changeAppointmentSource('all');
+  assert.deepEqual(admin.reportTournaments, admin.kejohananList);
+  assert.deepEqual(last('jadual-lantikan-report.php').params, {kejohanan_id: '4', appointment_source: 'all'});
+  admin.ngOnDestroy();
+
+  const districtInjector = createEnvironmentInjector([
+    {provide: AuthService, useValue: {currentUser: {role: 'PP Daerah'}}},
+  ], injector);
+  const district = runInInjectionContext(districtInjector, () => new LantikanPengadilComponent(api, {}, {}));
+  district.kejohananList = [districtTournament];
+  assert.deepEqual(district.filteredKejohanan, [districtTournament]);
+  assert.deepEqual(district.reportTournaments, [districtTournament]);
+  districtInjector.destroy();
+
   // A shared layout refresh must happen after the consuming page has applied
   // the response, for both success and errors, without any DOM click.
   runInInjectionContext(injector, () => new AdminLayoutComponent());
@@ -115,7 +152,7 @@ try {
   const afterDestroy = renderNotifications;
   refresh.notify();
   assert.equal(renderNotifications, afterDestroy);
-  console.log('page loading: shared layout refresh on HTTP success/error, single selection, delayed rendering, stale responses, retry and cleanup passed');
+  console.log('page loading: appointment ownership defaults, selection, stale responses, retry, cleanup and shared layout refresh passed');
 } finally {
   rmSync(directory, {recursive: true, force: true});
 }
