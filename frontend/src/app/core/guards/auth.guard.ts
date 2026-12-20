@@ -3,7 +3,7 @@ import { CanActivateFn, Router } from '@angular/router';
 import { map, take } from 'rxjs';
 import { AuthService } from '../services/auth.service';
 
-export const authGuard: CanActivateFn = () => {
+export const authGuard: CanActivateFn = (route, state) => {
   const auth = inject(AuthService);
   const router = inject(Router);
 
@@ -15,6 +15,12 @@ export const authGuard: CanActivateFn = () => {
     take(1),
     map((authenticated) => {
       if (authenticated) return true;
+      if (state.url.split('?')[0] === '/admin/lantikan') {
+        const { kejohanan, ubah } = route.queryParams;
+        if (/^[1-9]\d*$/.test(kejohanan) && /^[1-9]\d*$/.test(ubah)) {
+          return router.createUrlTree(['/login'], { queryParams: { kejohanan, ubah } });
+        }
+      }
       return router.createUrlTree(['/login']);
     }),
   );

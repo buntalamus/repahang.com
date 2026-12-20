@@ -1,6 +1,6 @@
 import { ModalFocusDirective } from '../../../shared/directives/modal-focus.directive';
 import { ChangeDetectionStrategy, ChangeDetectorRef, Component, OnDestroy, inject, signal } from '@angular/core';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
 import { AuthService } from '../../../core/services/auth.service';
 import { ToastService } from '../../../core/services/toast.service';
@@ -15,6 +15,7 @@ import { DemoAccount, DemoService } from '../../../core/services/demo.service';
   styleUrl: './login.component.scss',
 })
 export class LoginComponent implements OnDestroy {
+  private readonly route = inject(ActivatedRoute);
   private readonly cdr = inject(ChangeDetectorRef);
   protected readonly demo = inject(DemoService);
   readonly inactiveNotice = signal<{ message: string; reason: string } | null>(null);
@@ -116,7 +117,12 @@ export class LoginComponent implements OnDestroy {
         if (this.auth.currentUser?.password_changed === 0) {
           this.router.navigate(['/tukar-kata-laluan']);
         } else {
-          this.router.navigate([this.auth.getRoleRoute()]);
+          const { kejohanan, ubah } = this.route.snapshot.queryParams;
+          if (this.auth.currentUser?.role === 'Admin' && /^[1-9]\d*$/.test(kejohanan) && /^[1-9]\d*$/.test(ubah)) {
+            this.router.navigate(['/admin/lantikan'], { queryParams: { kejohanan, ubah } });
+          } else {
+            this.router.navigate([this.auth.getRoleRoute()]);
+          }
         }
       },
       error: (err) => {

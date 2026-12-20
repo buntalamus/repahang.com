@@ -1,3 +1,4 @@
+import { ActivatedRoute, type ParamMap } from '@angular/router';
 import { Subscription } from 'rxjs';
 import { AuthService } from '../../../core/services/auth.service';
 import { ChangeDetectorRef, Component, ElementRef, OnInit, OnDestroy, inject, signal, viewChild } from '@angular/core';
@@ -196,6 +197,7 @@ interface PengerusiCandidate {
 export class LantikanPengadilComponent implements OnInit, OnDestroy {
   private readonly cdr = inject(ChangeDetectorRef);
   private readonly auth = inject(AuthService);
+  private readonly editTarget = signal<ParamMap | null>(inject(ActivatedRoute).snapshot.queryParamMap);
   readonly isDistrict = this.auth.currentUser?.role === 'PP Daerah';
   readonly districtName = this.auth.currentUser?.persatuan_nama || 'daerah anda';
   ownerFilter: string | null = this.isDistrict ? '' : null;
@@ -814,6 +816,15 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
         this.kejohananList = res.data || [];
         this.loadingKejohanan = false;
         if (this.isReportingTab()) this.ensureReportingTournament();
+        const target = this.editTarget();
+        if (this.auth.currentUser?.role === 'Admin' && target?.has('ubah') && target.has('kejohanan')) {
+          const tournament = this.filteredKejohanan.find(item => String(item.id) === target.get('kejohanan'));
+          if (tournament) this.viewKejohananJadual(tournament);
+          else {
+            this.editTarget.set(null);
+            this.toast.show('Kejohanan tidak ditemui dalam skop akaun ini.', 'error');
+          }
+        }
         this.cdr.markForCheck();
       },
       error: () => { this.loadingKejohanan = false; this.cdr.markForCheck(); },
@@ -1421,6 +1432,13 @@ export class LantikanPengadilComponent implements OnInit, OnDestroy {
     this.jadualRequest = this.api.get<any>('jadual-perlawanan.php', { kejohanan_id: kejohananId.toString() }).subscribe({
       next: (res) => {
         this.jadualList = res.error ? [] : this.sortJadualBySchedule(res.data ?? []);
+        const target = this.editTarget();
+        if (!res.error && this.auth.currentUser?.role === 'Admin' && target?.get('kejohanan') === String(kejohananId) && target.has('ubah')) {
+          this.editTarget.set(null);
+          const fixture = this.jadualList.find(item => String(item.id) === target.get('ubah'));
+          if (fixture) this.openEditJadual(fixture);
+          else this.toast.show('Perlawanan tidak ditemui dalam kejohanan ini.', 'error');
+        }
         if (res.error) this.jadualError.set(res.message || 'Gagal memuatkan jadual perlawanan.');
         this.loadingJadual = false;
         this.cdr.markForCheck();
