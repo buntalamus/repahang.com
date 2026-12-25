@@ -21,6 +21,7 @@
     "test:support-chat": "node --no-warnings tests/support-chat.mjs",
     "typecheck": "tsc --noEmit",
     "test:jfa-c13": "node --no-warnings tests/jfa-c13.mjs && node --no-warnings tests/jfa-c13-access.mjs",
+    "test:external-match-reports": "node --no-warnings tests/external-match-reports.mjs",
     "test:mobile-push": "node --no-warnings tests/mobile-push.mjs",
     "test:web-push": "node --no-warnings tests/web-push.mjs",
     "test:appointment-letter": "node --no-warnings tests/appointment-letter.mjs",

@@ -1,6 +1,9 @@
 import {currentUser,json} from './auth';
 import type {Env} from './types';
 import {c13BrowserAccess,c13BrowserRequest,c13BrowserRedirect,c13LaunchUrl} from './c13-browser';
+import {externalReportAccess,externalReportCookie,externalReportHeaders,externalReportMatch,
+  reportMatchId,reportToken} from './external-match-reports';
+import {sha256Hex} from './php/lantikan-helper';
 
 interface AdminReport {fixture_id?:unknown;tournament_id?:unknown;venue_name?:string|null}
 interface LinkedReport extends AdminReport { match_id: string }
@@ -77,13 +80,39 @@ async function tournamentMatchReports(
  * The private JFA service independently verifies the current R appointment. */
 export async function jfaC13(request:Request,env:Env):Promise<Response>{
   const incoming=new URL(request.url),view=incoming.searchParams.get('view');
-  const session=view==='open'?null:await currentUser(request,env);
-  const browser=session?null:await c13BrowserAccess(request,env);
+  const external=view==='external'||incoming.searchParams.get('access')==='external';
+  if(!['GET','POST'].includes(request.method))return json({error:true,message:'Kaedah tidak disokong.'},405);
+  if(request.method==='POST'&&((request.headers.get('Origin')&&request.headers.get('Origin')!==incoming.origin)||request.headers.get('Sec-Fetch-Site')==='cross-site'))return json({error:true,message:'Permintaan mesti daripada portal RefPahang.'},403);
+  if(request.method==='POST'&&env.STAGING_WRITES_ENABLED!=='1')return json({error:true,message:'Penghantaran laporan belum dibuka.'},403);
+  if((['open','external'].includes(view??'')&&request.method!=='GET')||(view==='launch'&&request.method!=='POST'))return json({error:true,message:'Kaedah tidak disokong.'},405);
+  if(external&&view!==null&&view!=='page'&&view!=='external')return json({error:true,message:'Akses dihadkan kepada laporan perlawanan.'},403);
+  const rawTicket=view==='external'?incoming.searchParams.get('ticket'):
+    request.headers.get('Cookie')?.split(';').map(cookie=>cookie.trim())
+      .find(cookie=>cookie.startsWith(externalReportCookie+'='))?.slice(externalReportCookie.length+1);
+  const guest=external&&env.STAGING_AUTH_ENABLED==='1'&&rawTicket&&reportToken.test(rawTicket)
+    ?await externalReportAccess(env,await sha256Hex(rawTicket)):null;
+  if(external&&!guest)return json({error:true,message:'Pautan laporan tidak sah atau telah tamat. Hubungi Admin RefPahang.'},401);
+  if(guest&&view==='external'){
+    const match=await externalReportMatch(env,guest).catch(()=>null);
+    if(!match)return json({error:true,message:'Pautan perlawanan JFA belum tersedia. Sila cuba lagi sebentar.'},409);
+    const target=new URL('/api/jfa-c13.php',incoming);
+    target.searchParams.set('view','page');
+    target.searchParams.set('access','external');
+    target.searchParams.set('match',match);
+    return new Response(null,{status:303,headers:{
+      Location:target.pathname+target.search,
+      'Set-Cookie':`${externalReportCookie}=${rawTicket}; Path=/api/jfa-c13.php; Max-Age=7200; HttpOnly; SameSite=Lax; Secure`,
+      'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer',
+    }});
+  }
+  if(guest&&!reportMatchId.test(incoming.searchParams.get('match')??''))return json({error:true,message:'Perlawanan diperlukan.'},400);
+  const session=guest||view==='open'?null:await currentUser(request,env);
+  const browser=guest||session?null:await c13BrowserAccess(request,env);
   if(view==='open'&&!browser)return json({error:true,message:'Pautan C13 tamat tempoh atau tidak sah. Buka semula melalui aplikasi RefPahang.'},401);
   const authRequest=browser?c13BrowserRequest(request,browser):request;
-  const user=session??await currentUser(authRequest,env);
-  if(!user)return json({error:true,message:'Sesi tidak sah. Sila log masuk RefPahang semula.'},401);
-  if(view==='admin'&&(user.role!=='Admin'||browser))return json({error:true,message:'Salinan C13 ini hanya untuk Admin RefPahang.'},403);
+  const user=guest?null:session??await currentUser(authRequest,env);
+  if(!user&&!guest)return json({error:true,message:'Sesi tidak sah. Sila log masuk RefPahang semula.'},401);
+  if(view==='admin'&&(user?.role!=='Admin'||browser))return json({error:true,message:'Salinan C13 ini hanya untuk Admin RefPahang.'},403);
   if(view==='admin'&&request.method!=='GET')return json({error:true,message:'Salinan C13 Admin ialah bacaan sahaja.'},405);
   const tournamentParam=incoming.searchParams.get('kejohanan_id');
   if(view==='admin'&&tournamentParam!==null&&!['match','record','document','form'].some(key=>incoming.searchParams.has(key))){
@@ -91,20 +120,19 @@ export async function jfaC13(request:Request,env:Env):Promise<Response>{
     if(!/^[1-9]\d*$/.test(tournamentParam)||!Number.isSafeInteger(tournamentId)){
       return json({error:true,message:'ID kejohanan tidak sah.'},400);
     }
-    return tournamentMatchReports(env,tournamentId,new Headers({'X-RefPahang-User-Id':String(user.id)}));
+    return tournamentMatchReports(env,tournamentId,new Headers({'X-RefPahang-User-Id':String(user!.id)}));
   }
   if(browser&&view!=='open'&&incoming.searchParams.get('match')!==browser.matchId)return json({error:true,message:'Akses ini hanya untuk C13 perlawanan yang dibuka melalui aplikasi.'},403);
   if(!env.JFA_C13_SERVICE)return json({error:true,message:'Sambungan C13 JFA belum tersedia.'},503);
-  if(!['GET','POST'].includes(request.method))return json({error:true,message:'Kaedah tidak disokong.'},405);
-  if(request.method==='POST'&&((request.headers.get('Origin')&&request.headers.get('Origin')!==new URL(request.url).origin)||request.headers.get('Sec-Fetch-Site')==='cross-site'))return json({error:true,message:'Permintaan mesti daripada portal RefPahang.'},403);
-  if(request.method==='POST'&&env.STAGING_WRITES_ENABLED!=='1')return json({error:true,message:'Penghantaran laporan belum dibuka.'},403);
-  if((view==='open'&&request.method!=='GET')||(view==='launch'&&request.method!=='POST'))return json({error:true,message:'Kaedah tidak disokong.'},405);
   const target=new URL('https://jfa-c13.internal/c13');target.search=incoming.search;
+  target.searchParams.delete('access');
+  target.searchParams.delete('ticket');
   if(view==='page')target.pathname='/c13/page';
   if(view==='links')target.pathname='/c13/links';
   if(view==='admin')target.pathname='/c13/admin';
   if(view==='open'){target.search='';target.searchParams.set('match',browser!.matchId);}
-  const headers=new Headers({'X-RefPahang-User-Id':String(user.id)});
+  const headers=guest?externalReportHeaders(guest):new Headers({'X-RefPahang-User-Id':String(user!.id)});
+  if(guest)headers.set('X-C13-Match-Id',incoming.searchParams.get('match')!);
   if(browser)headers.set('X-C13-Match-Id',browser.matchId);
   for(const name of ['Content-Type','Idempotency-Key']){const value=request.headers.get(name);if(value)headers.set(name,value);}
   let body:ArrayBuffer|undefined;
@@ -131,6 +159,7 @@ export async function jfaC13(request:Request,env:Env):Promise<Response>{
         result.headers.set('Content-Disposition',`${mode==='preview'?'inline':'attachment'}; ${disposition||'filename="laporan-perlawanan.pdf"'}`);
       }
     }
+    if(guest)result.headers.set('Cache-Control','private, no-store');
     result.headers.set('Referrer-Policy','no-referrer');return result;
   }
   catch{return json({error:true,message:'Sambungan C13 JFA tidak dapat dicapai. Cuba semula.'},502);}

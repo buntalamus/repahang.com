@@ -4,7 +4,9 @@ import ts from 'typescript';
 let user={id:162,role:'Pengadil'};
 globalThis.c13TestUser=()=>user;
 const source=readFileSync(new URL('../src/jfa-c13.ts',import.meta.url),'utf8').replace("import {currentUser,json} from './auth';","const currentUser=async()=>globalThis.c13TestUser();const json=(body,status=200)=>Response.json(body,{status});");
-const isolated=source.replace("import {c13BrowserAccess,c13BrowserRequest,c13BrowserRedirect,c13LaunchUrl} from './c13-browser';","const c13BrowserAccess=async()=>null; const c13BrowserRequest=r=>r;");
+const isolated=source.replace("import {c13BrowserAccess,c13BrowserRequest,c13BrowserRedirect,c13LaunchUrl} from './c13-browser';","const c13BrowserAccess=async()=>null; const c13BrowserRequest=r=>r;")
+  .replace(/import \{externalReportAccess,[\s\S]+?from '\.\/external-match-reports';/, "const externalReportCookie='external-test';")
+  .replace("import {sha256Hex} from './php/lantikan-helper';", "");
 const compiled=ts.transpileModule(isolated,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.ESNext}}).outputText;
 const {jfaC13}=await import(`data:text/javascript,${encodeURIComponent(compiled)}`);
 let forwarded=null,count=0;

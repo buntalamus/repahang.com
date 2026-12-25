@@ -15,6 +15,7 @@ import { h } from './php/format';
 import { tgSend } from './php/telegram';
 import { NOW, recordLantikanAudit } from './php/lantikan-audit';
 import { hasAppChannel } from './channels';
+import { externalReportAccess, externalReportMatch } from './external-match-reports';
 
 export type ChannelResult = 'sent' | 'failed' | 'skipped';
 
@@ -43,6 +44,8 @@ export interface Notice {
   portal?: { type: string; subject: string; message: string };
   /** Outbox only: skip delivery unless this appointment is still unanswered with this tarikh_notif. */
   precondition?: { lantikanId: number; tarikhNotif: string };
+  /** Deliver the private report link only once JFA recognises this appointment. */
+  externalReportHash?: string;
   /** 'always' attempts email FIRST, then Telegram/app; 'fallback' uses email only when needed. */
   email?: 'always' | 'fallback';
   /** Set by the outbox: an in-app notice (and so an app push) was written with this notice. */
@@ -246,6 +249,26 @@ export async function processNotificationOutbox(env: Env, limit = 25):
         continue;
       }
     }
+    if (notice.externalReportHash) {
+      const access = await externalReportAccess(env, notice.externalReportHash);
+      if (!access || access.appointmentId !== row.lantikan_id) {
+        await finish(env, row, 'skipped', 'Pautan laporan tidak lagi sah.');
+        summary.skipped += 1;
+        continue;
+      }
+      const match = await externalReportMatch(env, access).catch(() => null);
+      if (!match) {
+        if (row.attempts >= MAX_ATTEMPTS) {
+          await finish(env, row, 'skipped', 'Lantikan belum mempunyai padanan perlawanan JFA.');
+          summary.skipped += 1;
+        } else {
+          await env.DB.prepare(`UPDATE worker_notification_outbox SET status='pending',
+            next_attempt_at=datetime('now','+8 hours','+5 minutes') WHERE id=? AND status='processing'`)
+            .bind(row.id).run();
+        }
+        continue;
+      }
+    }
     if (row.channel === 'email' && notice.email !== 'always') {
       const fallback = await emailFallbackState(env, row, notice);
       if (fallback === 'reached') {
@@ -272,6 +295,9 @@ export async function processNotificationOutbox(env: Env, limit = 25):
     if (delivered) {
       await finish(env, row, 'sent', null);
       summary.sent += 1;
+    } else if (row.channel === 'telegram' && notice.externalReportHash) {
+      await finish(env, row, 'failed', 'Telegram gagal. E-mel digunakan jika tersedia.');
+      summary.failed += 1;
     } else if (row.attempts >= MAX_ATTEMPTS) {
       await finish(env, row, 'failed', 'Gagal dihantar selepas beberapa cubaan.');
       summary.failed += 1;
