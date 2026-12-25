@@ -98,7 +98,8 @@ try {
                     (SELECT COUNT(*) FROM jadual_perlawanan jp WHERE jp.kejohanan_id = k.id) AS jumlah_perlawanan
                 FROM kejohanan k
                 LEFT JOIN users u ON k.created_by = u.id
-                ORDER BY k.tarikh_mula DESC
+                ORDER BY CASE k.status WHEN 'Aktif' THEN 0 WHEN 'Draf' THEN 1 ELSE 2 END,
+                         k.tarikh_mula DESC, k.id DESC
             ");
             jsonResponse(['error' => false, 'data' => $stmt->fetchAll()]);
         }

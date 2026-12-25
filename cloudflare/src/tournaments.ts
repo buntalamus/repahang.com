@@ -148,7 +148,12 @@ export async function tournaments(request: Request, env: Env): Promise<Response>
       if (!tournament) return json({ error: true, message: 'Kejohanan tidak dijumpai.' }, 404);
       return json({ error: false, kejohanan: tournament });
     }
-    const rows = await env.DB.prepare(`${listing} ${user.role==='Admin' ? '' : 'WHERE k.lantikan_persatuan_id=?'} ORDER BY k.tarikh_mula DESC`).bind(...(user.role==='Admin' ? [] : [districtOf(user)])).all();
+    const rows = await env.DB.prepare(`
+      ${listing}
+      ${user.role === 'Admin' ? '' : 'WHERE k.lantikan_persatuan_id=?'}
+      ORDER BY CASE k.status WHEN 'Aktif' THEN 0 WHEN 'Draf' THEN 1 ELSE 2 END,
+               k.tarikh_mula DESC, k.id DESC
+    `).bind(...(user.role === 'Admin' ? [] : [districtOf(user)])).all();
     return json({ error: false, data: rows.results });
   }
   if (env.STAGING_WRITES_ENABLED !== '1') {

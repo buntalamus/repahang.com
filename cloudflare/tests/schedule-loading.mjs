@@ -17,7 +17,7 @@ try {
     export {HttpViewRefreshService} from './src/app/core/services/http-view-refresh.service';
     export {errorInterceptor} from './src/app/core/interceptors/error.interceptor';
     export {AdminLayoutComponent} from './src/app/layouts/admin-layout/admin-layout.component';
-    export {Router} from '@angular/router';
+    export {ActivatedRoute,convertToParamMap,Router} from '@angular/router';
     export {HttpRequest} from '@angular/common/http';
     export {LantikanPengadilComponent} from './src/app/features/admin/lantikan-pengadil/lantikan-pengadil.component';
   `, resolveDir: new URL('../../frontend', import.meta.url).pathname, loader: 'ts'},
@@ -25,7 +25,7 @@ try {
     external: ['@angular/*', 'rxjs', 'rxjs/*', 'xlsx'],
     tsconfig: new URL('../../frontend/tsconfig.json', import.meta.url).pathname});
   const {ChangeDetectorRef,createEnvironmentInjector,runInInjectionContext,Subject,AuthService,LantikanPengadilComponent,
-    ToastService,HttpViewRefreshService,errorInterceptor,AdminLayoutComponent,Router,HttpRequest} = await import(pathToFileURL(file));
+    ToastService,HttpViewRefreshService,errorInterceptor,AdminLayoutComponent,ActivatedRoute,convertToParamMap,Router,HttpRequest} = await import(pathToFileURL(file));
   const requests = [];
   let renderNotifications = 0;
   const api = {get(endpoint, params) {
@@ -38,6 +38,7 @@ try {
     {provide: ChangeDetectorRef, useValue: {markForCheck() {renderNotifications++;}}},
     {provide: ToastService, useValue: {error() {}, warning() {}, apiError() {}}},
     {provide: Router, useValue: {navigate() {}}},
+    {provide: ActivatedRoute, useValue: {snapshot: {queryParamMap: convertToParamMap({})}}},
     HttpViewRefreshService,
   ]);
   const component = runInInjectionContext(injector, () => new LantikanPengadilComponent(api, {}, {}));
@@ -91,10 +92,19 @@ try {
   component.ngOnDestroy();
   assert.ok(requests.every(request => !request.response.observed));
 
-  const adminTournament = {id: 3, nama: 'Kejohanan Admin', lantikan_persatuan_id: null};
-  const districtTournament = {id: 4, nama: 'Kejohanan PP', lantikan_persatuan_id: 10, lantikan_daerah_nama: 'PP Pekan'};
+  const adminTournament = {id: 3, nama: 'Kejohanan Admin', status: 'Aktif', lantikan_persatuan_id: null};
+  const districtTournament = {id: 4, nama: 'Kejohanan PP', status: 'Aktif', lantikan_persatuan_id: 10, lantikan_daerah_nama: 'PP Pekan'};
   const missingDistrictName = {id: 5, nama: 'Kejohanan PP 2', lantikan_persatuan_id: 11};
   const admin = runInInjectionContext(injector, () => new LantikanPengadilComponent(api, {}, {}));
+  // Owner filtering and pagination must preserve the API's active-first order.
+  const completed = Array.from({length: 16}, (_, i) => ({id: 10 + i, nama: 'Piala ' + i, status: 'Selesai'}));
+  admin.loadKejohanan();
+  last('kejohanan.php').response.next({data: [districtTournament, adminTournament, ...completed]});
+  assert.equal(admin.paginatedKejohanan[0].id, adminTournament.id);
+  assert.equal(admin.reportTournaments[0].id, adminTournament.id);
+  admin.kejohananStatusFilter = 'Selesai';
+  assert.deepEqual(admin.filteredKejohanan, completed);
+  admin.kejohananStatusFilter = '';
   admin.kejohananList = [districtTournament, adminTournament, missingDistrictName];
   assert.deepEqual(admin.filteredKejohanan, [adminTournament]);
   admin.ownerFilter = '';

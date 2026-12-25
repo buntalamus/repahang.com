@@ -151,5 +151,16 @@ try {
  r=await call('refereePool','pool-pengadil.php','POST',{kejohanan_id:tid,items:[{pengadil_id:raceRef}]});assert.equal(r.status,409);assert.equal(n('SELECT COUNT(*) FROM pool_pengadil WHERE id=?',poolId),0);
  // Admin-only competitions never start a new district email fanout.
  assert.equal(n('SELECT COUNT(*) FROM worker_district_appointment_mail WHERE audit_id IN (SELECT id FROM lantikan_audit_log WHERE kejohanan_id IS NULL)'),0);
+ // Long-running leagues stay ahead of newer drafts and completed cups in both scopes.
+ const addTournament=db.prepare(`INSERT INTO kejohanan(nama,status,tarikh_mula,tarikh_akhir,lantikan_persatuan_id)
+   VALUES('QA ordering',?,?,'2099-12-31',?)`);
+ for(const [actor,owner,draft] of [['admin',null,adminTid],['pp',pp.district,tid]]){
+   const add=(status,start)=>Number(addTournament.run(status,start,owner).lastInsertRowid);
+   const older=add('Aktif','2098-01-01'), newer=add('Aktif','2098-10-01');
+   const done=add('Selesai','2099-11-01'), cancelled=add('Dibatalkan','2099-10-01');
+   const expected=[newer,older,draft,done,cancelled];
+   const list=await call('tournaments','kejohanan.php','GET',undefined,actor);
+   assert.deepEqual(list.body.data.map(row=>row.id).filter(id=>expected.includes(id)),expected,actor+' tournament order');
+ }
  console.log('district appointments: real sessions, immutable ownership, cross-district/bulk denial, local picker, external denial, Admin override, three ownership views/PDF after Admin override, response copies, retry/idempotent claims and transaction guard passed');
 } finally {close();}
