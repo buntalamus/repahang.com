@@ -90,7 +90,7 @@ try {
     }
 
     $stmt = $pdo->prepare("
-        SELECT u.id, u.nama_penuh, u.url_gambar_profil, u.role,
+        SELECT u.id, DATE(u.created_at) AS created_at, u.nama_penuh, u.url_gambar_profil, u.role,
                u.jenis_pengadil, u.jenis_penilai, u.tahun_mula_aktif,
                u.tahun_mohon_kelas3, u.tahun_lulus_kelas3,
                u.pengadil_kebangsaan, u.pengadil_negeri, u.pengadil_daerah,

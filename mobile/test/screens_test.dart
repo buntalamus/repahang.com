@@ -16,6 +16,7 @@ import 'package:refpahang/screens/chat_screen.dart';
 import 'package:refpahang/screens/daerah_screens.dart';
 import 'package:refpahang/screens/notifikasi_screen.dart';
 import 'package:refpahang/screens/permohonan_form_screen.dart';
+import 'package:refpahang/screens/profil_screen.dart';
 import 'package:refpahang/screens/semakan_screen.dart';
 import 'package:refpahang/screens/statistik_screen.dart';
 import 'package:refpahang/theme.dart';
@@ -45,8 +46,15 @@ final Map<String, Object> _responses = {
       }},
     },
   },
+  '/api/referees.php': {
+    'data': [{'user_id': 5, 'nama_penuh': 'KAMAL BIN SALLEH'}],
+  },
+  '/api/profil-pengadil.php': {
+    'profil': {'id': 5, 'nama_penuh': 'KAMAL BIN SALLEH', 'created_at': '2025-12-31'},
+  },
   '/api/admin-users.php': {
     'error': false,
+    'user': {'id': 5, 'nama_penuh': 'KAMAL BIN SALLEH', 'role': 'Pengadil', 'created_at': '2025-12-31 23:59:59'},
     'persatuan': [{'id': 3, 'nama_persatuan': 'PB Daerah Kuantan'}],
     'users': [
       {'id': 5, 'nama_penuh': 'KAMAL BIN SALLEH', 'email': 'kamal@example.com', 'user_role': 'Pengadil', 'persatuan_nama': 'PB Daerah Kuantan', 'is_active': 1},
@@ -84,7 +92,7 @@ final Map<String, Object> _responses = {
     'error': false,
     'statistics': {'total': 86, 'active': 71, 'inactive': 15},
     'referees': [
-      {'id': 5, 'nama_penuh': 'KAMAL BIN SALLEH', 'jenis_pengadil': 'Pengadil Negeri', 'no_telefon': '0131112222', 'aktif': 1},
+      {'id': 5, 'nama_penuh': 'KAMAL BIN SALLEH', 'jenis_pengadil': 'Pengadil Negeri', 'no_telefon': '0131112222', 'aktif': 1, 'created_at': '2025-12-31 23:59:59'},
       {'id': 6, 'nama_penuh': 'NUR AINA BINTI ZAKARIA', 'jenis_pengadil': 'Pengadil Baharu', 'no_telefon': '0145556666', 'aktif': 1},
       {'id': 7, 'nama_penuh': 'RAZAK BIN OTHMAN', 'jenis_pengadil': 'Pengadil Kebangsaan', 'no_telefon': '0198887777', 'aktif': 0},
     ],
@@ -280,7 +288,7 @@ final Map<String, Object> _responses = {
     'profile_missing_labels': ['Saiz baju'],
     'user': {'nama_penuh': 'MOHD HAFIZ BIN ISMAIL', 'email': 'hafiz@example.com', 'jenis_pengadil': 'Pengadil Negeri', 'no_telefon': '0139876543',
       'no_ic': '900101-06-1234', 'persatuan_bolasepak_daerah': 'PB Daerah Kuantan', 'alamat1': 'No 1 Jalan Bukit', 'poskod': '25000',
-      'daerah': 'Kuantan', 'negeri': 'Pahang', 'tahun_mula_aktif': '2015', 'telegram_linked': 1, 'url_gambar_profil': '',
+      'daerah': 'Kuantan', 'negeri': 'Pahang', 'tahun_mula_aktif': '2015', 'created_at': '2025-12-31', 'telegram_linked': 1, 'url_gambar_profil': '',
       'persatuan_id': 3, 'jantina': 'Lelaki', 'status_kerja': 'Bekerja (Swasta)', 'jawatan': 'Juruteknik',
       'nama_majikan': 'Syarikat ABC', 'nama_waris': 'AISYAH BINTI ALI', 'hubungan_waris': 'Pasangan', 'telefon_waris': '0123334444'},
   },
@@ -356,6 +364,16 @@ void main() {
     await _show(tester, 'login');
   });
 
+  for (final role in ['Pengadil', 'Penilai', 'PP Daerah', 'Admin']) {
+    testWidgets('Tarikh Daftar RefPahang untuk $role', (tester) async {
+      _login(role);
+      await tester.pumpWidget(MaterialApp(theme: buildTheme(), home: const Scaffold(body: ProfilScreen())));
+      await tester.pumpAndSettle();
+      expect(find.text('Tarikh Daftar RefPahang'), findsOneWidget);
+      expect(find.text('31 Dis 2025'), findsOneWidget);
+    });
+  }
+
   testWidgets('pengadil', (tester) async {
     _login('Pengadil');
     await tester.pumpWidget(const RefPahangApp());
@@ -396,6 +414,22 @@ void main() {
         'pengadil_berdaftar', 'Pendaftaran Tahunan Pengadil (R1+R2+R4)', '', Icons.badge_outlined, 'berdaftar', 'berdaftar'))));
     await _show(tester, 'borang_permohonan', then: () => tester.drag(find.byType(ListView).first, const Offset(0, -500)));
   });
+
+  for (final (role, screen) in const [
+    ('PP Daerah', DaerahPegawaiScreen()),
+    ('Admin', AdminPenggunaScreen()),
+    ('Admin', AdminPengadilScreen()),
+  ]) {
+    testWidgets('Tarikh Daftar RefPahang dalam butiran ${screen.runtimeType}', (tester) async {
+      _login(role);
+      await tester.pumpWidget(MaterialApp(theme: buildTheme(), home: screen));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('KAMAL BIN SALLEH'));
+      await tester.pumpAndSettle();
+      expect(find.text('Tarikh Daftar RefPahang'), findsOneWidget);
+      expect(find.text('31 Dis 2025'), findsOneWidget);
+    });
+  }
 
   testWidgets('pp daerah senarai', (tester) async {
     _login('PP Daerah');

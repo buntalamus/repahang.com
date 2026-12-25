@@ -1,6 +1,14 @@
 [
   {
     "release_version": "1.4.0+8",
+    "patch": 18,
+    "date": "2026-12-25",
+    "changes": [
+      "Semua pengguna boleh melihat Tarikh Daftar RefPahang di bahagian Maklumat Saya. Admin dan PP Daerah juga boleh menyemak tarikh ini dalam profil yang boleh diakses."
+    ]
+  },
+  {
+    "release_version": "1.4.0+8",
     "patch": 17,
     "date": "2026-12-08",
     "changes": [

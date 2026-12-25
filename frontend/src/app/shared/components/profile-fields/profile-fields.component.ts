@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  computed,
   DestroyRef,
   effect,
   inject,
@@ -114,6 +115,12 @@ let nextId = 0;
           {{ section.title }}
         </h3>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          @if ($first) {
+            <div>
+              <p class="text-xs font-medium text-slate-600 mb-1">Tarikh Daftar RefPahang</p>
+              <p class="text-sm text-slate-900">{{ registrationDate() }}</p>
+            </div>
+          }
           @for (field of section.fields; track field.key) {
             <div class="min-w-0">
               @if (editing() && canEdit(field.key)) {
@@ -175,6 +182,16 @@ let nextId = 0;
 })
 export class ProfileFieldsComponent {
   readonly record = input.required<ProfileRecord>();
+  readonly registrationDate = computed(() => {
+    // Admin user details include the local time. Keep the stored calendar day in every timezone.
+    const day = String(this.record()['created_at'] ?? '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return '—';
+    const date = new Date(day);
+    if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== day) return '—';
+    return date.toLocaleDateString('ms-MY', {
+      day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
+    });
+  });
   readonly editing = input(false);
   readonly adminMode = input(false);
   readonly managed = input(false);

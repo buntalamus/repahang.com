@@ -237,6 +237,7 @@ class _UserSheetState extends State<_UserSheet> {
           DetailRow(Icons.groups_outlined, 'Persatuan', text(u['persatuan_nama'])),
           DetailRow(Icons.home_outlined, 'Alamat', text(join([u['alamat1'], u['alamat2'], u['poskod'], u['daerah'], u['negeri']]))),
           if (text(u['jenis_pengadil'], '').isNotEmpty) DetailRow(Icons.sports_outlined, 'Jenis pengadil', text(u['jenis_pengadil'])),
+          DetailRow(Icons.event_outlined, 'Tarikh Daftar RefPahang', formatDate(u['created_at'])),
           DetailRow(Icons.login_rounded, 'Log masuk terakhir', text(u['last_login'])),
           const SizedBox(height: 12),
           FilledButton.icon(

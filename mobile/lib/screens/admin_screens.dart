@@ -633,6 +633,7 @@ class _RefereeSheetState extends State<_RefereeSheet> {
           const SizedBox(height: 8),
           DetailRow(Icons.phone_outlined, 'No. telefon', text(p['no_telefon']),
               onTap: () => callNumber(context, text(p['no_telefon'], ''))),
+          DetailRow(Icons.event_outlined, 'Tarikh Daftar RefPahang', formatDate(p['created_at'])),
           DetailRow(Icons.mail_outline, 'Emel', text(p['email'])),
           DetailRow(Icons.badge_outlined, 'No. KP', text(p['no_ic'])),
           if (!widget.assessor) ...[

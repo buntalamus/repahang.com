@@ -26,11 +26,15 @@ const body=key=>({nama_penuh:`QA PROFILE ${key}`,email:`${key}.profile@example.i
 try{
  const applicationsBefore=db.prepare('SELECT COUNT(*) n FROM permohonan').get().n;
  for(const key of ['ref','ra','pp','admin']){
-  const payload=body(key);const saved=await api.updateProfile(request(key,'update-profile.php',payload),env);
+  const created='2025-12-31 23:59:59';
+  db.prepare('UPDATE users SET created_at=? WHERE id=?').run(created,ids[key]);
+  const payload=body(key);const saved=await api.updateProfile(request(key,'update-profile.php',{...payload,created_at:'2000-01-01'}),env);
   assert.equal(saved.status,200,JSON.stringify(await saved.clone().json()));
   const self=await read(key);
   const global=(await(await api.refereeProfile(request('admin',`profil-pengadil.php?id=${ids[key]}`),env)).json()).profil;
   const admin=(await(await api.adminUsers(request('admin',`admin-users.php?id=${ids[key]}`),env)).json()).user;
+  assert.equal(admin.created_at,created,'registration timestamp remains read-only for '+key);
+  for(const row of [self,global])assert.equal(row.created_at,'2025-12-31','local registration date for '+key);
   for(const field of Object.keys(payload))for(const row of [self,global,admin])assert.equal(String(row[field]),String(payload[field]),field+' round trip');
  }
  // Partial Admin edits preserve omitted profile/photo/year data.
@@ -55,6 +59,7 @@ try{
  assert.equal((await api.updateProfile(request('ref','update-profile.php',{...body('ref'),role:'Admin',aktif:0,pengadil_kebangsaan:1}),env)).status,200);
  assert.deepEqual({...db.prepare('SELECT role,aktif,pengadil_kebangsaan FROM users WHERE id=?').get(ids.ref)},{role:'Pengadil',aktif:1,pengadil_kebangsaan:0});
  const unrelated=(await(await api.refereeProfile(request('outside',`profil-pengadil.php?id=${ids.ref}`),env)).json()).profil;
+ assert.equal(unrelated.created_at,'2025-12-31','shared profile only returns the calendar date');
  for(const field of ['no_ic','email','alamat1','alamat_majikan1','alamat_majikan2','poskod_majikan','telefon_waris'])assert.equal(Object.hasOwn(unrelated,field),false,field+' privacy');
  // Recorded application history only infers pass years from actual Lulus outcomes.
  const snapshot=db.prepare('SELECT * FROM permohonan LIMIT 1').get();delete snapshot.id;

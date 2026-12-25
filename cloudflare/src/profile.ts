@@ -25,7 +25,7 @@ export async function refereeProfile(request: Request, env: Env): Promise<Respon
   }
 
   const profile = await env.DB.prepare(`
-    SELECT u.id, u.nama_penuh, u.url_gambar_profil, u.role,
+    SELECT u.id, DATE(u.created_at) AS created_at, u.nama_penuh, u.url_gambar_profil, u.role,
            u.jenis_pengadil, u.jenis_penilai, NULLIF(NULLIF(trim(u.tahun_mula_aktif),''),'0000') AS tahun_mula_aktif,
            ${qualificationYearsSql()},
            u.pengadil_kebangsaan, u.pengadil_negeri, u.pengadil_daerah,

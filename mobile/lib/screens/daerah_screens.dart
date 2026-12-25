@@ -59,6 +59,7 @@ class _DaerahPegawaiScreenState extends State<DaerahPegawaiScreen> {
               trailing: const Icon(Icons.call_rounded, color: AppColors.muted, size: 20)),
           DetailRow(Icons.mail_outline, 'Emel', text(d['email'])),
           DetailRow(Icons.badge_outlined, 'No. KP', text(d['no_ic'])),
+          DetailRow(Icons.event_outlined, 'Tarikh Daftar RefPahang', formatDate(d['created_at'])),
           DetailRow(Icons.description_outlined, 'Permohonan',
               '${text(d['total_permohonan'], '0')} dihantar · ${text(d['permohonan_lulus'], '0')} lulus'),
           if (!_assessors && matches.isNotEmpty) ...[

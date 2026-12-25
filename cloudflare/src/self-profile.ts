@@ -16,7 +16,7 @@ export async function userProfile(
     );
   const profile = await env.DB.prepare(
     `
-    SELECT u.id, u.email, u.nama_penuh, u.no_ic, u.no_telefon, u.jantina,
+    SELECT u.id, DATE(u.created_at) AS created_at, u.email, u.nama_penuh, u.no_ic, u.no_telefon, u.jantina,
            u.persatuan_id,
            u.alamat1, u.alamat2, u.poskod, u.daerah, u.negeri,
            u.status_kerja, u.jawatan, u.nama_majikan, u.alamat_majikan1,

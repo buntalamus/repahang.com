@@ -135,6 +135,7 @@ class _ProfilScreenState extends State<ProfilScreen> {
   Widget _summary(Map<String, dynamic> u) {
     String join(List<Object?> parts) => parts.map((e) => text(e, '')).where((e) => e.isNotEmpty).join(', ');
     return _group([
+      _info(Icons.event_outlined, 'Tarikh Daftar RefPahang', formatDate(u['created_at'])),
       _info(Icons.badge_outlined, 'No. KP', text(u['no_ic'])),
       _info(Icons.phone_outlined, 'No. telefon', text(u['no_telefon'])),
       _info(Icons.groups_outlined, 'Persatuan', text(u['persatuan_bolasepak_daerah'])),

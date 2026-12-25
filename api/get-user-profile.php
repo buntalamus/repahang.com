@@ -54,7 +54,7 @@ try {
 
         SELECT
 
-            u.id,
+            u.id, DATE(u.created_at) AS created_at,
 
             u.email,
 
